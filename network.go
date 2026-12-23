@@ -1,0 +1,289 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/BurntSushi/toml"
+)
+
+type config struct {
+	Refresh int
+	User    string
+	Exclude []string
+	Hosts   map[string]struct{ User string }
+}
+
+func settings() (config, error) {
+	c := config{Refresh: 3}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return c, err
+	}
+	meta, err := toml.DecodeFile(filepath.Join(home, ".config", "tsview", "config.toml"), &c)
+	if errors.Is(err, os.ErrNotExist) {
+		return c, nil
+	}
+	if err != nil {
+		return c, err
+	}
+	if len(meta.Undecoded()) > 0 {
+		return c, fmt.Errorf("unknown config key %s", meta.Undecoded()[0])
+	}
+	if c.Refresh < 1 || c.Refresh > 3600 {
+		return c, errors.New("refresh must be 1–3600 seconds")
+	}
+	return c, nil
+}
+
+type peer struct {
+	name, ip, user string
+	mac, online    bool
+	dnsLabel       string
+	local          bool
+}
+type inventory struct {
+	peers map[string]peer
+	err   error
+}
+
+var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9._-]`)
+
+func discover(ctx context.Context, c config) inventory {
+	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
+	defer cancel()
+	data, err := exec.CommandContext(ctx, "tailscale", "status", "--json").Output()
+	if err != nil {
+		return inventory{err: fmt.Errorf("tailscale status failed (%v) — check Tailscale", err)}
+	}
+	return decode(data, c)
+}
+
+func decode(data []byte, c config) inventory {
+	var status struct {
+		BackendState string
+		Peer         map[string]struct {
+			HostName, DNSName, OS string
+			Online                bool
+			TailscaleIPs          []string
+		}
+	}
+	if err := json.Unmarshal(data, &status); err != nil {
+		return inventory{err: err}
+	}
+	if status.BackendState != "Running" {
+		return inventory{err: errors.New("Tailscale is not running")}
+	}
+	result := inventory{peers: map[string]peer{}}
+next:
+	for id, p := range status.Peer {
+		osName := strings.ToLower(p.OS)
+		if osName != "linux" && osName != "macos" && osName != "darwin" {
+			continue
+		}
+		name, _, _ := strings.Cut(p.DNSName, ".")
+		label := ""
+		if validLabel.MatchString(name) {
+			label = name
+		}
+		if name == "" {
+			name = p.HostName
+		}
+		name = unsafeName.ReplaceAllString(name, "_")
+		for _, x := range c.Exclude {
+			if x == name || x == p.HostName {
+				continue next
+			}
+		}
+		user := c.User
+		if u := c.Hosts[name].User; u != "" {
+			user = u
+		}
+		for _, addr := range p.TailscaleIPs {
+			if net.ParseIP(addr) != nil {
+				result.peers[id] = peer{name: name, ip: addr, user: user, mac: osName != "linux", online: p.Online, dnsLabel: label}
+				break
+			}
+		}
+	}
+	return result
+}
+
+var validLabel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
+
+// Pin the connection to the tailnet IP while allowing Host rules by DNS
+// label. Preserve existing address-based trust, including hashed entries.
+func (p peer) target(ctx context.Context) peer {
+	if p.dnsLabel != "" {
+		check := exec.CommandContext(ctx, "ssh-keygen", "-F", p.ip)
+		if check.Run() == nil {
+			p.dnsLabel = ""
+		}
+	}
+	return p
+}
+
+func (p peer) command(ctx context.Context, interactive bool, interval int, socket string, login bool) *exec.Cmd {
+	script := linuxScript
+	if p.mac {
+		script = macScript
+	}
+	if p.local {
+		if interactive {
+			return exec.CommandContext(ctx, "htop")
+		}
+		cmd := exec.CommandContext(ctx, "/bin/sh", "-s", "--", fmt.Sprint(interval))
+		cmd.Stdin = strings.NewReader(script)
+		// Stop the sampler pipeline (including iostat or sleep) as a group.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+		return cmd
+	}
+	args := []string{"-o", "ConnectTimeout=6", "-o", "ClearAllForwardings=yes"}
+	if socket != "" {
+		args = append(args, "-S", socket)
+	}
+	dest := p.ip
+	if p.dnsLabel != "" {
+		dest = p.dnsLabel
+		args = append(args, "-o", "HostName="+p.ip, "-o", "HostKeyAlias="+dest)
+	}
+	if p.user != "" {
+		args = append(args, "-l", p.user)
+	}
+	if login {
+		return exec.CommandContext(ctx, "ssh", append(args, "-T", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask", "-o", "ControlMaster=auto", "-o", "ControlPersist=30s", dest, "true")...)
+	}
+	if interactive {
+		return exec.CommandContext(ctx, "ssh", append(args, "-t", dest, "htop")...)
+	}
+	args = append(args, "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", dest, fmt.Sprintf("sh -s -- %d", interval))
+	cmd := exec.CommandContext(ctx, "ssh", args...)
+	cmd.Stdin = strings.NewReader(script)
+	return cmd
+}
+
+// Retain only a bounded diagnostic even on a long-lived connection.
+type diagnostic string
+
+func (d *diagnostic) Write(b []byte) (int, error) {
+	s := string(*d) + string(b)
+	if len(s) > 4096 {
+		s = s[len(s)-4096:]
+	}
+	*d = diagnostic(s)
+	return len(b), nil
+}
+func (d diagnostic) message(fallback string) string {
+	s := strings.TrimSpace(string(d))
+	lower := strings.ToLower(s)
+	switch {
+	case strings.Contains(lower, "identification has changed"), strings.Contains(lower, "host key has changed"):
+		return "host key changed — verify fingerprint"
+	case strings.Contains(lower, "host key is known"), strings.Contains(lower, "host key verification failed"):
+		return "unknown host key — Enter to verify"
+	case strings.Contains(lower, "permission denied"):
+		return "permission denied - Enter to log in"
+	case strings.Contains(lower, "connection refused"):
+		return "SSH connection refused"
+	case strings.Contains(lower, "timed out"):
+		return "SSH timed out"
+	}
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	s = strings.Map(func(r rune) rune {
+		if r < 32 || r > 126 {
+			return -1
+		}
+		return r
+	}, s)
+	if s == "" {
+		return fallback
+	}
+	return s
+}
+
+type row struct {
+	peer
+	metrics
+	socket string
+	state  string
+	cancel context.CancelFunc
+}
+type update struct {
+	r     *row
+	m     metrics
+	state string
+}
+
+func (r *row) monitor(ctx context.Context, interval int, out chan<- update) {
+	send := func(m metrics, state string) {
+		select {
+		case out <- update{r, m, state}:
+		case <-ctx.Done():
+		}
+	}
+	for ctx.Err() == nil {
+		state := r.stream(ctx, interval, send)
+		send(metrics{}, state)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(15 * time.Second):
+		}
+	}
+}
+
+func (r *row) stream(ctx context.Context, interval int, send func(metrics, string)) string {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := r.peer.target(ctx).command(ctx, false, interval, r.socket, false)
+	var diag diagnostic
+	cmd.Stderr = &diag
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		if r.local {
+			return "local sampler unavailable"
+		}
+		return "ssh unavailable"
+	}
+	timeout := time.Duration(interval*2+12) * time.Second
+	timer := time.AfterFunc(timeout, cancel)
+	defer timer.Stop()
+	scanner := bufio.NewScanner(pipe)
+	var prev metrics
+	for scanner.Scan() {
+		m, err := parse(scanner.Text(), r.mac, prev)
+		if err != nil {
+			cancel()
+			cmd.Wait()
+			return "invalid metrics"
+		}
+		timer.Reset(timeout)
+		send(m, "")
+		prev = m
+	}
+	err = cmd.Wait()
+	if ctx.Err() != nil {
+		return "timeout"
+	}
+	if !r.local && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 255 {
+		return diag.message("ssh failed")
+	}
+	if err != nil {
+		return diag.message("sampler failed")
+	}
+	return "disconnected"
+}

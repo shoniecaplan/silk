@@ -1,0 +1,30 @@
+# tsview
+
+Run `./tsview` in a terminal on macOS or Linux. Rebuild with Go 1.26 or later using `go build -o tsview .`. Run tests with `go test ./...`.
+
+The viewer discovers visible Linux and macOS peers through `tailscale status --json` at startup and every 30 seconds. The local machine (◆) sorts alongside remote machines (● online, ○ offline), counts toward the online total, and samples directly without SSH, even when Tailscale is unavailable. Enter on this row launches local `htop`. Each online peer receives one persistent, noninteractive SSH connection to its Tailscale IP. No software is installed remotely. Press **q** to close the viewer and its connections.
+
+Automatic connections use noninteractive SSH. On a failed row press **Enter** to sign in through OpenSSH. The viewer reuses the authenticated connection through a private control socket until exit or 30 seconds of inactivity. No passwords are stored by tsview. The viewer uses the short MagicDNS name for SSH configuration and host-key checks while connecting to the Tailscale IP. It retains IP-based SSH settings when the IP is already in known_hosts or there is no usable DNS name.
+
+For an unknown key, select the machine and press **Enter**. Verify the fingerprint with the machine owner before accepting it. For permission errors, check the remote username and SSH key. Press **r** to retry failed peers immediately. The viewer also retries automatically every 15 seconds.
+
+## Controls
+
+Use **↑/↓** or **k/j** to select a machine. On a connected row **Enter** opens a separate SSH session running remote `htop` if installed. Quit htop to return. Sort by **c** for CPU, **m** for used RAM in bytes or **n** for name. Press **r** to rediscover peers.
+
+## Optional configuration
+
+Create `~/.config/tsview/config.toml` and restart. Use short Tailscale DNS names. Omit user settings to use SSH defaults.
+
+```toml
+refresh = 3 # sample interval in seconds
+exclude = ["laptop"]
+user = "shonie"
+
+[hosts.server-01]
+user = "ubuntu"
+```
+
+## Metrics
+
+CPU averages all logical CPUs and appears after one interval. Linux uses /proc/stat deltas with idle and I/O wait counted as idle. macOS uses iostat. RAM shows used/total GiB. Linux subtracts MemAvailable from MemTotal. macOS estimates use from anonymous, wired and compressed physical pages in vm_stat. This can differ from htop. Apple Silicon GPU utilization appears when ioreg exposes the device counter. OS/ARCH shows the operating system and machine architecture from `uname -m`. Narrow terminals hide bars first, then OS/ARCH below 64 columns and cores below 52. Minimum terminal size is 40×6. Set NO_COLOR=1 for plain output.

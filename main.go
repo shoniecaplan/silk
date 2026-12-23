@@ -1,0 +1,417 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"math"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+var color = os.Getenv("NO_COLOR") == ""
+
+func paint(code int, s string) string {
+	if !color {
+		return s
+	}
+	return fmt.Sprintf("\033[%dm%s\033[0m", code, s)
+}
+func meter(value float64, n int, label string) string {
+	if n == 0 {
+		// Preserve the separator column when the bar is hidden.
+		return label + " "
+	}
+	filled := int(math.Round(value * float64(n) / 100))
+	code := 32
+	if value >= 90 {
+		code = 31
+	} else if value >= 70 {
+		code = 33
+	}
+	return paint(code, strings.Repeat("█", filled)) + paint(90, strings.Repeat("░", n-filled)) + " " + label
+}
+func percent(v float64, n int) string {
+	if v < 0 {
+		return strings.Repeat(" ", n+5)
+	}
+	return meter(v, n, fmt.Sprintf("%3.0f%%", v))
+}
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+func (r *row) format(selected bool, width int) string {
+	n := 0
+	if width >= 96 {
+		n = 10
+	} else if width >= 77 {
+		n = 5
+	}
+	// Reserve space for the optional columns before sizing the hostname.
+	fixed := 33 + 3*n
+	cores, platform := "", ""
+	if width >= 52 {
+		fixed += 7
+		cores = "CORES  "
+		if r != nil {
+			cores = fmt.Sprintf("%5d  ", r.cores)
+		}
+	}
+	if width >= 64 {
+		fixed += 15
+		platform = "  OS/ARCH"
+		if r != nil {
+			osName := "Linux"
+			if r.mac {
+				osName = "macOS"
+			}
+			platform = "  " + osName + "/" + clip(r.arch, 7)
+		}
+	}
+	nameWidth := min(20, max(7, width-fixed))
+	cpuWidth := 5 + n
+	ramWidth := 14 + n
+	if r == nil {
+		return fmt.Sprintf("    %-*s %s%-*s  %-*s  %-*s%s", nameWidth, "HOST", cores, cpuWidth, "CPU", ramWidth, "RAM (GiB)", cpuWidth, "GPU", platform)
+	}
+	marker := "  "
+	if selected {
+		marker = "› "
+	}
+	symbol, code := "●", 32
+	if r.local {
+		symbol = "◆"
+	}
+	if !r.online {
+		symbol, code = "○", 90
+	} else if r.state != "" {
+		code = 33
+	}
+	dot := paint(code, symbol)
+	name := clip(r.name, nameWidth)
+	prefix := fmt.Sprintf("%s%s %-*s ", marker, dot, nameWidth, name)
+	if r.state != "" {
+		return prefix + strings.Repeat(" ", len(cores)) + clip(r.state, width-nameWidth-5-len(cores))
+	}
+	const gib = 1 << 30
+	label := fmt.Sprintf("%5.1f / %5.1f", float64(r.used)/gib, float64(r.total)/gib)
+	ram := meter(100*float64(r.used)/float64(r.total), n, label)
+	return prefix + cores + fmt.Sprintf("%s  %s  %s", percent(r.cpu, n), ram, percent(float64(r.gpu), n)) + platform
+}
+
+type dashboard struct {
+	rows          map[string]*row
+	selected      *row
+	local         *row
+	order, notice string
+	socketDir     string
+}
+
+func (d *dashboard) startLocal(ctx context.Context, interval int, out chan<- update) {
+	name, _ := os.Hostname()
+	name, _, _ = strings.Cut(name, ".")
+	if name == "" {
+		name = "host"
+	}
+	d.local = &row{peer: peer{name: unsafeName.ReplaceAllString(name, "_"), local: true, online: true, mac: runtime.GOOS == "darwin"}, state: "sampling"}
+	go d.local.monitor(ctx, interval, out)
+}
+
+func (d *dashboard) apply(ctx context.Context, inv inventory, c config, out chan<- update) {
+	if inv.err != nil {
+		d.notice = inv.err.Error()
+		return
+	}
+	d.notice = ""
+	for id, r := range d.rows {
+		if p, ok := inv.peers[id]; !ok || p != r.peer {
+			r.cancel()
+			delete(d.rows, id)
+		}
+	}
+	for id, p := range inv.peers {
+		if d.rows[id] != nil {
+			continue
+		}
+		child, cancel := context.WithCancel(ctx)
+		key := sha256.Sum256([]byte(id + "|" + p.ip + "|" + p.user))
+		r := &row{peer: p, state: "offline", cancel: cancel, socket: filepath.Join(d.socketDir, fmt.Sprintf("%x", key[:12]))}
+		d.rows[id] = r
+		if p.online {
+			r.state = "connecting"
+			go r.monitor(child, c.Refresh, out)
+		}
+	}
+}
+func (d *dashboard) retryFailed() {
+	for id, r := range d.rows {
+		if r.online && r.state != "" && r.state != "connecting" {
+			r.cancel()
+			delete(d.rows, id)
+		}
+	}
+}
+func (d *dashboard) sorted() []*row {
+	rows := make([]*row, 0, len(d.rows)+1)
+	found := false
+	if d.local != nil {
+		rows = append(rows, d.local)
+		found = d.selected == d.local
+	}
+	for _, r := range d.rows {
+		rows = append(rows, r)
+		found = found || r == d.selected
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		if a.online != b.online {
+			return a.online
+		}
+		if (a.state == "") != (b.state == "") {
+			return a.state == ""
+		}
+		if d.order == "cpu" && a.cpu != b.cpu {
+			return a.cpu > b.cpu
+		}
+		if d.order == "ram" && a.used != b.used {
+			return a.used > b.used
+		}
+		if a.name == b.name {
+			return a.ip < b.ip
+		}
+		return a.name < b.name
+	})
+	if !found {
+		d.selected = nil
+		if len(rows) > 0 {
+			d.selected = rows[0]
+		}
+	}
+	return rows
+}
+func (d *dashboard) draw(interval int) {
+	size, err := unix.IoctlGetWinsize(0, unix.TIOCGWINSZ)
+	if err != nil {
+		return
+	}
+	w, h := int(size.Col), int(size.Row)
+	if w < 40 || h < 6 {
+		fmt.Print("\033[H\033[JResize to 40x6 or larger")
+		return
+	}
+	rows := d.sorted()
+	idx, online := 0, 0
+	for i, r := range rows {
+		if r == d.selected {
+			idx = i
+		}
+		if r.online {
+			online++
+		}
+	}
+	title := fmt.Sprintf("tsview    %d/%d online    %ds    sort by %s", online, len(rows), interval, d.order)
+	if w < 64 {
+		title = fmt.Sprintf("tsview  %d/%d online  %ds  %s", online, len(rows), interval, d.order)
+	}
+	lines := []string{paint(1, clip(title, w)), paint(90, (*row)(nil).format(false, w))}
+	limit := h - 4
+	start := max(0, idx-limit+1)
+	for _, r := range rows[start:min(len(rows), start+limit)] {
+		lines = append(lines, r.format(r == d.selected, w))
+	}
+	msg := d.notice
+	if msg == "" && len(rows) == 0 {
+		msg = "No Linux or macOS peers found"
+	}
+	if msg == "" && d.selected != nil && !d.selected.local && d.selected.online && d.selected.state != "" && d.selected.state != "connecting" {
+		msg = "Enter to log in to " + d.selected.name
+	}
+	lines = append(lines, clip(msg, w), "↑↓ select   enter htop   c CPU   m RAM   n name   r refresh   q quit")
+	if w < 64 {
+		lines[len(lines)-1] = "↑↓ move  enter htop  r refresh  q quit"
+	} else if w < 70 {
+		lines[len(lines)-1] = "↑↓ move  enter htop  c CPU  m RAM  n name  r refresh  q quit"
+	}
+	fmt.Print("\033[H" + strings.Join(lines, "\033[K\r\n") + "\033[J")
+}
+
+func stty(args ...string) (string, error) {
+	cmd := exec.Command("stty", args...)
+	cmd.Stdin = os.Stdin
+	b, err := cmd.Output()
+	return strings.TrimSpace(string(b)), err
+}
+func closeSessions(dir string) {
+	defer os.RemoveAll(dir)
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if entry.Type()&os.ModeSocket == 0 {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		exec.CommandContext(ctx, "ssh", "-F", "/dev/null", "-S", filepath.Join(dir, entry.Name()), "-O", "exit", "localhost").Run()
+		cancel()
+	}
+}
+
+func run() error {
+	c, err := settings()
+	if err != nil {
+		return err
+	}
+	saved, err := stty("-g")
+	if err != nil {
+		return fmt.Errorf("tsview needs an interactive terminal")
+	}
+	dir, err := os.MkdirTemp("/tmp", "tsview-")
+	if err != nil {
+		return err
+	}
+	defer closeSessions(dir)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	enter := func() error {
+		if _, err := stty("-icanon", "-echo", "min", "1", "time", "0"); err != nil {
+			return err
+		}
+		fmt.Print("\033[?1049h\033[?25l")
+		return nil
+	}
+	leave := func() { stty(saved); fmt.Print("\033[?25h\033[?1049l") }
+	if err := enter(); err != nil {
+		return err
+	}
+	defer leave()
+	d := dashboard{socketDir: dir, rows: map[string]*row{}, order: "name", notice: "Discovering peers…"}
+	inventories := make(chan inventory, 1)
+	updates := make(chan update, 128)
+	d.startLocal(ctx, c.Refresh, updates)
+	fetching := false
+	refresh := func() {
+		if fetching {
+			return
+		}
+		fetching = true
+		go func() { inventories <- discover(ctx, c) }()
+	}
+	refresh()
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	resize := make(chan os.Signal, 1)
+	signal.Notify(resize, syscall.SIGWINCH)
+	defer signal.Stop(resize)
+	dirty := true
+	for ctx.Err() == nil {
+		select {
+		case inv := <-inventories:
+			fetching = false
+			d.apply(ctx, inv, c, updates)
+			dirty = true
+			continue
+		case u := <-updates:
+			u.r.metrics = u.m
+			u.r.state = u.state
+			dirty = true
+			continue
+		case <-ticker.C:
+			refresh()
+		case <-resize:
+			dirty = true
+		default:
+		}
+		if dirty {
+			d.draw(c.Refresh)
+			dirty = false
+		}
+		fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}
+		n, err := unix.Poll(fds, 150)
+		if err == unix.EINTR || (err == nil && n == 0) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var buf [32]byte
+		n, err = os.Stdin.Read(buf[:])
+		if err != nil {
+			return err
+		}
+		dirty = true
+		rows := d.sorted()
+		switch string(buf[:n]) {
+		case "q":
+			return nil
+		case "c":
+			d.order = "cpu"
+		case "m":
+			d.order = "ram"
+		case "n":
+			d.order = "name"
+		case "r":
+			d.retryFailed()
+			refresh()
+		case "\033[A", "k", "\033[B", "j":
+			delta := 1
+			if buf[n-1] == 'A' || buf[0] == 'k' {
+				delta = -1
+			}
+			for i, r := range rows {
+				if r == d.selected {
+					d.selected = rows[max(0, min(len(rows)-1, i+delta))]
+					break
+				}
+			}
+		case "\n", "\r":
+			if r := d.selected; r != nil && r.online {
+				leave()
+				login := !r.local && r.state != "" && r.state != "connecting"
+				if login {
+					fmt.Printf("SSH login for %s (%s)\n", r.name, r.ip)
+				}
+				cmd := r.peer.target(ctx).command(ctx, true, c.Refresh, r.socket, login)
+				cmd.Stdin = os.Stdin
+				cmd.Stdout = os.Stdout
+				cmd.Stderr = os.Stderr
+				if err := cmd.Run(); err != nil {
+					fmt.Printf("\n%v. Press Enter to return.", err)
+					var key [1]byte
+					os.Stdin.Read(key[:])
+				}
+				if login {
+					r.cancel()
+					child, cancel := context.WithCancel(ctx)
+					replacement := &row{peer: r.peer, state: "connecting", cancel: cancel, socket: r.socket}
+					for id, old := range d.rows {
+						if old == r {
+							d.rows[id] = replacement
+						}
+					}
+					d.selected = replacement
+					go replacement.monitor(child, c.Refresh, updates)
+				}
+				if err := enter(); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

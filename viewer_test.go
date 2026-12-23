@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func sample(t *testing.T, script string) []string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "sh", "-s", "--", "3")
+	cmd.Stdin = strings.NewReader(script)
+	data, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v %s", err, data)
+	}
+	return strings.Split(strings.TrimSpace(string(data)), "\n")
+}
+func TestLinux(t *testing.T) {
+	dir := t.TempDir()
+	for file, data := range map[string]string{
+		"stat":    "cpu  10 10 20 50 10 0 0 0 9 1\ncpu0 1\ncpu1 2\nintr 2\n",
+		"meminfo": "MemTotal: 1024 kB\nMemAvailable: 256 kB\n"} {
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script := "uname(){ echo x86_64; }\n" + strings.ReplaceAll(linuxScript, "/proc/", dir+"/")
+	lines := sample(t, strings.Replace(script, `sleep "$1"`, "break", 1))
+	first, err := parse(lines[0], false, metrics{})
+	if err != nil || first.ticks != 100 || first.cpu != -1 || first.cores != 2 || first.used != 786432 || first.arch != "x86_64" {
+		t.Fatal(lines, err)
+	}
+	m, err := parse("2 200 135 786432 1048576 x86_64 -1", false, first)
+	if err != nil || m.cpu != 25 || m.gpu != -1 {
+		t.Fatal(m, err)
+	}
+}
+func TestMac(t *testing.T) {
+	lines := sample(t, `
+sysctl(){ case "$2" in hw.logicalcpu) echo 10;; hw.memsize) echo 17179869184;; *) echo '{ sec = 1000, usec = 0 }';; esac; }
+uname(){ echo arm64; }
+iostat(){ echo ' cpu load average'; echo '1 2 3 4 6 90 1 2 3'; echo '1 2 3 10 20 70 1 2 3'; }
+ioreg(){ echo ' "PerformanceStatistics" = {"Device Utilization %"=42,"other"=5}'; }
+vm_stat(){
+ echo 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'
+ echo 'Anonymous pages: 500.'
+ echo 'Pages wired down: 100.'
+ echo 'Pages occupied by compressor: 10.'
+}
+`+macScript)
+	if len(lines) != 2 {
+		t.Fatal(lines)
+	}
+	first, err := parse(lines[0], true, metrics{})
+	if err != nil || first.cpu != -1 || first.gpu != 42 || first.used != 610*16384 || first.arch != "arm64" {
+		t.Fatal(lines, err)
+	}
+	m, err := parse(lines[1], true, first)
+	if err != nil || fmt.Sprintf("%.0f", m.cpu) != "30" {
+		t.Fatal(m, err)
+	}
+}
+func TestInventory(t *testing.T) {
+	inv := decode([]byte(`{"BackendState":"Running","Peer":{
+ "1":{"OS":"macOS","DNSName":"macmini.tail.net.","TailscaleIPs":["100.64.0.1"],"Online":true},
+ "2":{"OS":"linux","HostName":"skip","TailscaleIPs":["100.64.0.2"]},
+ "3":{"OS":"iOS","TailscaleIPs":["100.64.0.3"]}}}`), config{Exclude: []string{"skip"}})
+	if len(inv.peers) != 1 || inv.peers["1"].name != "macmini" || !inv.peers["1"].mac {
+		t.Fatal(inv)
+	}
+}
+func TestWidths(t *testing.T) {
+	prev := color
+	color = false
+	defer func() { color = prev }()
+	r := &row{peer: peer{name: "a-long-machine-name", online: true}, metrics: metrics{cores: 12, used: 8 << 30, total: 16 << 30, cpu: 25, gpu: -1, arch: "aarch64"}}
+	for w := 40; w <= 120; w++ {
+		line := r.format(true, w)
+		header := (*row)(nil).format(false, w)
+		if len([]rune(header)) > w || strings.Contains(header, "CORES") != (w >= 52) || strings.Contains(header, "OS/ARCH") != (w >= 64) || strings.Contains(line, " 12  ") != (w >= 52) || strings.Contains(line, "Linux/aarch64") != (w >= 64) {
+			t.Fatal(w, header, line)
+		}
+		if len([]rune(line)) > w || strings.Count(line, "%") != 1 {
+			t.Fatal(w, line)
+		}
+	}
+}
+
+func TestSSHName(t *testing.T) {
+	p := peer{ip: "100.64.0.1", dnsLabel: "shonie-server"}
+	for _, interactive := range []bool{true, false} {
+		cmd := p.command(context.Background(), interactive, 3, "", false)
+		args := strings.Join(cmd.Args, " ")
+		if !strings.Contains(args, "HostName=100.64.0.1 -o HostKeyAlias=shonie-server") || (!interactive && !strings.Contains(args, "StrictHostKeyChecking=yes")) {
+			t.Fatal(args)
+		}
+	}
+}
+func TestSSHFailure(t *testing.T) {
+	dir := t.TempDir()
+	err := os.WriteFile(filepath.Join(dir, "ssh"), []byte("#!/bin/sh\necho 'No ED25519 host key is known for server and you have requested strict checking.' >&2\necho 'Host key verification failed.' >&2\nexit 255\n"), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	r := row{peer: peer{ip: "100.64.0.1"}}
+	if got := r.stream(context.Background(), 3, nil); !strings.Contains(got, "unknown host") {
+		t.Fatal(got)
+	}
+	if got := diagnostic("REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.").message(""); !strings.Contains(got, "changed") {
+		t.Fatal(got)
+	}
+}
+
+func TestLoginReuse(t *testing.T) {
+	p := peer{ip: "100.64.0.1", dnsLabel: "macmini"}
+	for _, login := range []bool{true, false} {
+		cmd := p.command(context.Background(), login, 3, "/tmp/test-socket", login)
+		args := strings.Join(cmd.Args, " ")
+		if !strings.Contains(args, "-S /tmp/test-socket") {
+			t.Fatal(args)
+		}
+		if login && (!strings.Contains(args, "ControlPersist=30s") || !strings.HasSuffix(args, "macmini true") || !strings.Contains(args, "StrictHostKeyChecking=ask")) {
+			t.Fatal(args)
+		}
+		if !login && !strings.Contains(args, "BatchMode=yes") {
+			t.Fatal(args)
+		}
+	}
+}
+
+func TestLocalRow(t *testing.T) {
+	local := &row{peer: peer{name: "zzzz", online: true, local: true}}
+	d := dashboard{local: local, rows: map[string]*row{"remote": {peer: peer{name: "a", online: true}, metrics: metrics{cpu: 100, used: 1024}}}}
+	d.selected = local
+	for _, order := range []string{"name", "cpu", "ram"} {
+		d.order = order
+		if d.sorted()[1] != local || d.selected != local {
+			t.Fatal(order)
+		}
+	}
+	local.cpu = 50
+	d.rows["remote"].cpu = 20
+	d.order = "cpu"
+	if d.sorted()[0] != local {
+		t.Fatal("CPU sort")
+	}
+	for _, state := range []string{"", "sampling"} {
+		local.state = state
+		line := local.format(true, 80)
+		if !strings.Contains(line, "◆") || strings.Contains(line, "(local)") || !strings.Contains(line, local.name) {
+			t.Fatal(line)
+		}
+	}
+	d.apply(context.Background(), inventory{err: fmt.Errorf("unavailable")}, config{}, nil)
+	if d.sorted()[1] != local {
+		t.Fatal("local row lost")
+	}
+	for _, mac := range []bool{true, false} {
+		local.mac = mac
+		cmd := local.command(context.Background(), false, 3, "", false)
+		if cmd.Path != "/bin/sh" || cmd.Args[3] != "3" {
+			t.Fatal(cmd.Args)
+		}
+		if got := local.command(context.Background(), true, 3, "", false).Args; len(got) != 1 || got[0] != "htop" {
+			t.Fatal(got)
+		}
+	}
+}
+
+func TestRAMAlignment(t *testing.T) {
+	prev := color
+	color = false
+	defer func() { color = prev }()
+	for _, width := range []int{64, 80, 99} {
+		header := (*row)(nil).format(false, width)
+		if !strings.Contains(header, "RAM (GiB)") {
+			t.Fatal(header)
+		}
+		slash := -1
+		for _, sample := range []struct {
+			name        string
+			used, total float64
+		}{
+			{"shonie-macmini", 6.4, 24}, {"shonie-server", 10.4, 61.3}, {"xps13", 3.3, 7},
+		} {
+			r := row{peer: peer{name: sample.name, online: true}, metrics: metrics{used: int64(sample.used * (1 << 30)), total: int64(sample.total * (1 << 30)), gpu: -1}}
+			line := r.format(false, width)
+			if !strings.Contains(line, fmt.Sprintf("%5.1f / %5.1f", sample.used, sample.total)) {
+				t.Fatal(line)
+			}
+			pos := len([]rune(strings.Split(line, "/")[0]))
+			if slash >= 0 && pos != slash {
+				t.Fatal(line)
+			}
+			slash = pos
+			if width == 99 {
+				t.Log(line)
+			}
+		}
+	}
+}
+
+func TestPlatformAlignment(t *testing.T) {
+	prev := color
+	color = false
+	defer func() { color = prev }()
+	r := &row{peer: peer{name: "macmini", mac: true, online: true}, metrics: metrics{cores: 12, used: 22 << 30, total: 24 << 30, cpu: 7, arch: "arm64"}}
+	for w := 64; w <= 120; w++ {
+		header := (*row)(nil).format(false, w)
+		for _, gpu := range []int{-1, 0, 100} {
+			r.gpu = gpu
+			line := r.format(true, w)
+			prefix, ok := strings.CutSuffix(line, "macOS/arm64")
+			if !ok || len([]rune(prefix)) != strings.Index(header, "OS/ARCH") {
+				t.Fatalf("width %d GPU %d\n%s\n%s", w, gpu, header, line)
+			}
+		}
+	}
+}
