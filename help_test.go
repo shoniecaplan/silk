@@ -15,9 +15,9 @@ func TestHelpLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &row{peer: peer{name: "server", dnsLabel: "server", ip: "100.64.0.2"}}
-	v := openHelp(context.Background(), r, "Ctrl+g")
+	v := openHelp(context.Background(), r, "macmini", "Ctrl+g")
 	frame := v.frame(80, 24)
-	for _, label := range []string{"Choose one method.", "Option A · SSH key", "Option B · Tailscale SSH"} {
+	for _, label := range []string{"Run this command on macmini", "Enable it on server.", "Option A · SSH key", "Option B · Tailscale SSH"} {
 		if !strings.Contains(frame, label) {
 			t.Fatal(frame)
 		}
@@ -35,13 +35,13 @@ func TestHelpLogin(t *testing.T) {
 		t.Fatal("unsafe command")
 	}
 	r.local = true
-	if strings.Contains(openHelp(context.Background(), r, "Ctrl+]").frame(80, 24), "ssh-copy-id") {
+	if strings.Contains(openHelp(context.Background(), r, "macmini", "Ctrl+]").frame(80, 24), "ssh-copy-id") {
 		t.Fatal("local SSH hint")
 	}
 }
 
 func TestCompactHelp(t *testing.T) {
-	v := openHelp(context.Background(), &row{peer: peer{name: "server", ip: "100.64.0.2", user: "alex"}}, "Ctrl+]")
+	v := openHelp(context.Background(), &row{peer: peer{name: "server", ip: "100.64.0.2", user: "alex"}}, "macmini", "Ctrl+]")
 	if frame := v.frame(40, 6); !strings.Contains(frame, "↑↓ scroll") || !strings.Contains(frame, "ssh-copy-id alex@100.64.0.2") {
 		t.Fatal(frame)
 	}

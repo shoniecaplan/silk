@@ -1,0 +1,27 @@
+class Silk < Formula
+  desc "Terminal dashboard and SSH launcher for Tailscale"
+  homepage "https://github.com/shoniecaplan/silk"
+  url "https://github.com/shoniecaplan/silk/releases/download/v@VERSION@/silk-@VERSION@.tar.gz"
+  sha256 "@SHA256@"
+  license "MIT"
+
+  depends_on "go" => :build
+  depends_on "tmux"
+
+  def install
+    system "go", "build", *std_go_args(ldflags: "-X main.version=#{version}"), "."
+  end
+
+  def caveats
+    <<~EOS
+      For remote machines, sign in to Tailscale and make sure the
+      tailscale, ssh and ssh-keygen commands are on your PATH.
+      Install htop on any machine where you want to use the h shortcut.
+    EOS
+  end
+
+  test do
+    assert_equal "silk #{version}", shell_output("#{bin}/silk --version").strip
+    assert_match "Open the dashboard", shell_output("#{bin}/silk --help")
+  end
+end

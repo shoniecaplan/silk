@@ -1,0 +1,54 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race ./...
+      - name: Check the source package
+        run: |
+          version=0.0.0
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version="${GITHUB_REF_NAME#v}"; fi
+          ./packaging/package.sh "$version"
+          ruby -c dist/Formula/silk.rb
+          tar -xzf "dist/silk-$version.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/silk-$version"
+          go build -trimpath -ldflags="-s -w -X main.version=$version" -o silk .
+          test "$(./silk --version)" = "silk $version"
+          ./silk --help
+      - name: Test the formula in a temporary tap
+        if: runner.os == 'macOS'
+        run: |
+          brew tap-new --no-git local/silk-ci
+          formula="$(brew --repository local/silk-ci)/Formula/silk.rb"
+          mkdir -p "$(dirname "$formula")"
+          archive=$(echo "$PWD"/dist/silk-*.tar.gz)
+          sed "s|^  url .*|  url \"file://$archive\"|" dist/Formula/silk.rb > "$formula"
+          brew install --build-from-source local/silk-ci/silk
+          brew test local/silk-ci/silk
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS' && github.ref_type == 'tag'
+        with:
+          name: silk-${{ github.ref_name }}
+          path: dist/
+          if-no-files-found: error

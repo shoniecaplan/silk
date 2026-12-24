@@ -67,6 +67,14 @@ var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9._-]`)
 func discover(ctx context.Context, c config) inventory {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Second)
 	defer cancel()
+	if _, err := exec.LookPath("tailscale"); err != nil {
+		return inventory{err: errors.New("Install the Tailscale CLI and sign in")}
+	}
+	for _, tool := range []string{"ssh", "ssh-keygen"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			return inventory{err: fmt.Errorf("Install OpenSSH (missing %s)", tool)}
+		}
+	}
 	data, err := exec.CommandContext(ctx, "tailscale", "status", "--json").Output()
 	if err != nil {
 		return inventory{err: fmt.Errorf("tailscale status failed (%v) — check Tailscale", err)}

@@ -8,16 +8,25 @@ Minimal SSH launcher for your Tailscale network.
 
 <img width="2652" height="1204" alt="silk-second" src="https://github.com/user-attachments/assets/5f213e34-d91d-4139-8268-9dc14d6faca5" />
 
-## Quick start
+## Install
 
-On macOS or Linux, you'll need Go 1.26+, the Tailscale CLI, OpenSSH, and tmux. From the project directory, run
+Silk runs on macOS and Linux. Sign in to Tailscale and make sure `tailscale` and `ssh` are on your PATH. Silk reads remote metrics over SSH. Only the viewer machine needs Silk and tmux.
+
+**Homebrew** · Planned for the first release. The tap is not published yet.
 
 ```sh
-go build -o silk .
+brew install shoniecaplan/tap/silk
+silk
+```
+
+**From source** · With Go 1.26+ and tmux, run these commands in the project directory.
+
+```sh
+go build -trimpath -o silk .
 ./silk
 ```
 
-Silk uses SSH to read remote metrics. If a machine needs a login, select it and press **Enter**. No remote Silk installation is required.
+If a machine needs a login, select it and press **Enter**. Press **?** for automatic login help.
 
 ## Keys
 
@@ -35,11 +44,11 @@ Silk uses SSH to read remote metrics. If a machine needs a login, select it and 
 <details>
 <summary>Automatic login</summary>
 
-Select a remote machine and press **?** for its SSH command. **Esc** returns to the dashboard. Silk never saves passwords.
+Select a remote machine and press **?** for its `ssh-copy-id` command. **Esc** returns to the dashboard. Silk never saves passwords.
 
 **OpenSSH** — Use an existing key or run `ssh-keygen -t ed25519` locally to create one. Keep existing keys intact. If the key has a passphrase, load it into your SSH agent with `ssh-add`.
 
-Run the suggested [ssh-copy-id](https://manpages.debian.org/trixie/openssh-client/ssh-copy-id.1.en.html) command on your own machine to install your public key. Verify the host fingerprint before accepting it. For example, with the account `alex` on `server`
+Run the suggested [ssh-copy-id](https://manpages.debian.org/trixie/openssh-client/ssh-copy-id.1.en.html) command on your own machine to install your public key. Verify the host fingerprint before accepting it. This example uses the account `alex` on `server`.
 
 ```sh
 ssh-copy-id alex@server
@@ -69,3 +78,5 @@ user = "ubuntu"
 Silk matches `~/.ssh/config` using the short Tailscale name when available and connects to the Tailscale IP. Omit `user` to keep your SSH username. A per-host `user` overrides the global Silk setting.
 
 </details>
+
+[MIT license](LICENSE)

@@ -358,6 +358,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	if _, err := exec.LookPath("stty"); err != nil {
+		return fmt.Errorf("install stty to run Silk")
+	}
 	saved, err := stty("-g")
 	if err != nil {
 		return fmt.Errorf("silk needs an interactive terminal")
@@ -480,7 +483,7 @@ func run() error {
 		rows := d.sorted()
 		switch key {
 		case "?":
-			d.help = openHelp(ctx, d.selected, c.ReturnKey)
+			d.help = openHelp(ctx, d.selected, d.local.name, c.ReturnKey)
 		case "q":
 			return nil
 		case "c":
@@ -510,6 +513,16 @@ func run() error {
 			if r == nil || !r.online {
 				continue
 			}
+			if _, err := exec.LookPath("tmux"); err != nil {
+				d.notice = "Install tmux to open sessions (brew install tmux)"
+				continue
+			}
+			if buf[0] == 'h' && r.local {
+				if _, err := exec.LookPath("htop"); err != nil {
+					d.notice = "Install htop locally (brew install htop)"
+					continue
+				}
+			}
 			mode := openShell
 			if buf[0] == 'h' {
 				mode = openHtop
@@ -529,7 +542,7 @@ func run() error {
 	return nil
 }
 func main() {
-	if err := run(); err != nil {
+	if err := cli(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

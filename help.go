@@ -37,18 +37,18 @@ func loginHint(ctx context.Context, p peer) string {
 	return "ssh-copy-id " + p.user + "@" + host
 }
 
-func openHelp(ctx context.Context, r *row, key string) *helpView {
+func openHelp(ctx context.Context, r *row, origin, key string) *helpView {
 	var lines []string
 	if r != nil && !r.local {
 		lines = []string{
 			"Automatic login · " + r.name,
-			"Choose one method.",
+			"",
 			"Option A · SSH key",
-			"  Run locally to install your public key",
+			"  Run this command on " + origin,
 			"  " + loginHint(ctx, r.peer),
 			"",
 			"Option B · Tailscale SSH",
-			"  Enable it on the remote machine.",
+			"  Enable it on " + r.name + ".",
 			"  Allow access in your tailnet policy.",
 			"",
 		}
@@ -81,10 +81,6 @@ func (v *helpView) frame(w, h int) string {
 			chars = chars[w:]
 		}
 		text := string(chars)
-		if line == "Choose one method." && h > 6 {
-			lines = append(lines, text, "")
-			continue
-		}
 		if strings.HasPrefix(line, "Option ") || line == "Shortcuts" {
 			text = paint(90, text)
 		}
