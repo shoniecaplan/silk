@@ -115,7 +115,7 @@ func (r *row) format(selected bool, width int) string {
 		return line
 	}
 	const gib = 1 << 30
-	label := fmt.Sprintf("%5.1f/%-5.1f", float64(r.used)/gib, float64(r.total)/gib)
+	label := fmt.Sprintf("%5.1f", float64(r.used)/gib) + paint(90, fmt.Sprintf("/%-5.1f", float64(r.total)/gib))
 	ram := meter(100*float64(r.used)/float64(r.total), n, label)
 	return prefix + cores + fmt.Sprintf("%s  %s  %s", percent(r.cpu, n), ram, percent(float64(r.gpu), n)) + platform
 }

@@ -346,3 +346,15 @@ func TestOfflineRowColor(t *testing.T) {
 		}
 	}
 }
+
+func TestRAMTotalColor(t *testing.T) {
+	prev := color
+	defer func() { color = prev }()
+	color = true
+	r := row{peer: peer{online: true}, metrics: metrics{used: 6 << 30, total: 24 << 30, gpu: -1}}
+	for _, width := range []int{48, 80, 100} {
+		if got := r.format(false, width); !strings.Contains(got, "  6.0"+paint(90, "/24.0 ")) {
+			t.Fatal(got)
+		}
+	}
+}
