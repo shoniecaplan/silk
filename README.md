@@ -36,6 +36,16 @@ Silk uses SSH to read remote metrics. If a machine needs a login, select it and 
 | `q` | Quit Silk |
 
 <details>
+<summary>Why does Silk ask me to log in again?</summary>
+
+Silk uses your system SSH client and never saves passwords. For automatic monitoring, check the remote username and use your existing SSH setup.
+
+- **OpenSSH** — Check that your key is available to your SSH agent. If the server needs your public key, use [ssh-copy-id](https://manpages.debian.org/trixie/openssh-client/ssh-copy-id.1.en.html).
+- **[Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh)** — Check that the destination accepts Tailscale SSH and your tailnet policy allows the login. Your policy may require periodic sign-in.
+
+</details>
+
+<details>
 <summary>Optional settings</summary>
 
 Save any of these settings in `~/.config/silk/config.toml` and restart Silk.

@@ -425,3 +425,66 @@ func TestMetricSpacing(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginRequired(t *testing.T) {
+	for message, want := range map[diagnostic]string{
+		"user@host: Permission denied (publickey,password).":      "login required",
+		"ssh: connect to host server port 22: Connection refused": "SSH connection refused",
+	} {
+		if got := message.message("ssh failed"); got != want {
+			t.Errorf("%s: got %q, want %q", message, got, want)
+		}
+	}
+}
+
+func TestRetryAfterSSHLogin(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("SESSION", filepath.Join(dir, "session"))
+	err := os.WriteFile(filepath.Join(dir, "ssh"), []byte(`#!/bin/sh
+if [ ! -f "$SESSION" ]; then
+ echo "Permission denied" >&2
+ exit 255
+fi
+echo "8 100 50 1073741824 8589934592 x86_64 -1"
+`), 0700)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	d := dashboard{rows: map[string]*row{}, socketDir: dir}
+	out := make(chan update)
+	d.apply(ctx, inventory{peers: map[string]peer{"server": {online: true, ip: "100.64.0.1"}}}, config{Refresh: 3}, out)
+	r := d.rows["server"]
+	done := func() {
+		select {
+		case u := <-out:
+			if u.r != r {
+				t.Fatal("row replaced")
+			}
+			r.state, r.metrics = u.state, u.m
+		case <-ctx.Done():
+			t.Fatal("monitor did not retry immediately")
+		}
+	}
+	done()
+	if r.state != loginRequired {
+		t.Fatal(r.state)
+	}
+	if err := os.WriteFile(os.Getenv("SESSION"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.retryFailed()
+	if r.state != "connecting" {
+		t.Fatal(r.state)
+	}
+	done()
+	if r.state != "" || r.cores != 8 {
+		t.Fatal(r.state, r.metrics)
+	}
+	r.retryFailed()
+	if r.state != "" || len(r.retry) != 0 {
+		t.Fatal("healthy monitor should not restart")
+	}
+}

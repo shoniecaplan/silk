@@ -189,6 +189,8 @@ func (p peer) command(ctx context.Context, mode action, interval int, socket str
 // Retain only a bounded diagnostic even on a long-lived connection.
 type diagnostic string
 
+const loginRequired = "login required"
+
 func (d *diagnostic) Write(b []byte) (int, error) {
 	s := string(*d) + string(b)
 	if len(s) > 4096 {
@@ -206,7 +208,7 @@ func (d diagnostic) message(fallback string) string {
 	case strings.Contains(lower, "host key is known"), strings.Contains(lower, "host key verification failed"):
 		return "unknown host key — Enter to verify"
 	case strings.Contains(lower, "permission denied"):
-		return "permission denied - Enter to log in"
+		return loginRequired
 	case strings.Contains(lower, "connection refused"):
 		return "SSH connection refused"
 	case strings.Contains(lower, "timed out"):
@@ -231,6 +233,7 @@ type row struct {
 	peer
 	metrics
 	socket string
+	retry  chan struct{}
 	state  string
 	cancel context.CancelFunc
 }
@@ -253,6 +256,7 @@ func (r *row) monitor(ctx context.Context, interval int, out chan<- update) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-r.retry:
 		case <-time.After(15 * time.Second):
 		}
 	}

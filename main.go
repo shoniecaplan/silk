@@ -172,18 +172,24 @@ func (d *dashboard) apply(ctx context.Context, inv inventory, c config, out chan
 		d.rows[id] = r
 		if p.online {
 			r.state = "connecting"
+			r.retry = make(chan struct{}, 1)
 			go r.monitor(child, c.Refresh, out)
 		}
 	}
 }
-func (d *dashboard) retryFailed() {
-	for id, r := range d.rows {
-		if r.online && r.state != "" && r.state != "connecting" {
-			r.cancel()
-			delete(d.rows, id)
-		}
+
+// Wake only failed monitors. A healthy stream already has current data.
+func (r *row) retryFailed() {
+	if r == nil || r.local || !r.online || r.state == "" || r.state == "connecting" {
+		return
+	}
+	select {
+	case r.retry <- struct{}{}:
+		r.state = "connecting"
+	default:
 	}
 }
+
 func (d *dashboard) sorted() []*row {
 	rows := make([]*row, 0, len(d.rows)+1)
 	found := false
@@ -266,8 +272,11 @@ func (d *dashboard) draw() {
 	if msg == "" && len(rows) == 0 {
 		msg = "No Linux or macOS peers found"
 	}
-	if msg == "" && d.selected != nil && !d.selected.local && d.selected.online && d.selected.state != "" && d.selected.state != "connecting" {
-		msg = "Enter to log in to " + d.selected.name
+	if msg == "" && d.selected != nil && d.selected.state == loginRequired {
+		msg = "Enter to log in"
+		if w >= 64 {
+			msg += " · Use SSH keys or Tailscale SSH for auto-login"
+		}
 	}
 	help := "↑↓ select  enter ssh  h htop  c cpu  m ram  n name  r refresh  q quit"
 	if w < 70 {
@@ -350,6 +359,7 @@ func run() error {
 	close(ready)
 	var dashboardInput <-chan struct{} = ready
 	var sessionDone chan error
+	var sessionRow *row
 	defer func() {
 		if sessionDone != nil {
 			stop()
@@ -367,7 +377,10 @@ func run() error {
 			}
 			if err != nil {
 				d.notice = err.Error()
+			} else {
+				sessionRow.retryFailed()
 			}
+			sessionRow = nil
 			dirty = true
 			continue
 		case inv := <-inventories:
@@ -389,7 +402,10 @@ func run() error {
 		case <-ctx.Done():
 			return nil
 		case <-dashboardInput:
-			break
+			// Apply pending samples before polling the keyboard again.
+			if len(updates) > 0 {
+				continue
+			}
 		}
 		if dirty {
 			d.draw()
@@ -420,7 +436,9 @@ func run() error {
 		case "n":
 			d.order = "name"
 		case "r":
-			d.retryFailed()
+			for _, r := range d.rows {
+				r.retryFailed()
+			}
 			refresh()
 		case "\033[A", "k", "\033[B", "j":
 			delta := 1
@@ -446,6 +464,7 @@ func run() error {
 			program := p.command(ctx, mode, c.Refresh, r.socket)
 			leave()
 			dashboardInput = nil
+			sessionRow = r
 			sessionDone = make(chan error, 1)
 			go func(done chan<- error) { done <- runSession(ctx, dir, d.local.name, p, c.ReturnKey, program.Args) }(sessionDone)
 		}
