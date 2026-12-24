@@ -47,7 +47,8 @@ jobs:
           test "$(./silk --version)" = "silk $version"
           ./silk --help
       - name: Test the formula in a temporary tap
-        if: runner.os == 'macOS'
+        # Intel Homebrew builds the dependency chain from source.
+        if: matrix.target == 'darwin/arm64'
         run: |
           brew tap-new --no-git local/silk-ci
           formula="$(brew --repository local/silk-ci)/Formula/silk.rb"
