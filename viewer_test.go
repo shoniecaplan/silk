@@ -25,6 +25,13 @@ func sample(t *testing.T, script string) []string {
 	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
 func TestLinux(t *testing.T) {
+	for _, arch := range []string{"x86_64", "aarch64"} {
+		t.Run(arch, func(t *testing.T) { checkLinuxSampler(t, arch) })
+	}
+}
+
+func checkLinuxSampler(t *testing.T, arch string) {
+	t.Helper()
 	dir := t.TempDir()
 	for file, data := range map[string]string{
 		"stat":    "cpu  10 10 20 50 10 0 0 0 9 1\ncpu0 1\ncpu1 2\nintr 2\n",
@@ -33,7 +40,7 @@ func TestLinux(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	script := "uname(){ echo x86_64; }\n" + strings.ReplaceAll(linuxScript, "/proc/", dir+"/")
+	script := "uname(){ echo " + arch + "; }\n" + strings.ReplaceAll(linuxScript, "/proc/", dir+"/")
 	lines := sample(t, `
 sleep(){
  echo "delay $1"
@@ -45,28 +52,37 @@ sleep(){
 		t.Fatal(lines)
 	}
 	first, err := parse(lines[0], false, metrics{})
-	if err != nil || first.ticks != 100 || first.cpu != -1 || first.cores != 2 || first.used != 786432 || first.arch != "x86_64" {
+	if err != nil || first.ticks != 100 || first.cpu != -1 || first.cores != 2 || first.used != 786432 || first.arch != arch {
 		t.Fatal(lines, err)
 	}
-	m, err := parse("2 200 135 786432 1048576 x86_64 -1", false, first)
+	m, err := parse("2 200 135 786432 1048576 "+arch+" -1", false, first)
 	if err != nil || m.cpu != 25 || m.gpu != -1 {
 		t.Fatal(m, err)
 	}
 }
 func TestMac(t *testing.T) {
-	for _, fast := range []bool{true, false} {
-		checkMacSampler(t, fast)
+	for _, arch := range []string{"arm64", "x86_64"} {
+		for _, fast := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/fast=%t", arch, fast), func(t *testing.T) {
+				checkMacSampler(t, arch, fast)
+			})
+		}
 	}
 }
-func checkMacSampler(t *testing.T, fast bool) {
+
+func checkMacSampler(t *testing.T, arch string, fast bool) {
 	t.Helper()
 	mock := "osascript(){ return 1; }\n"
 	if fast {
 		mock = "osascript(){ echo 60; }\n"
 	}
+	pageSize, gpu := 16384, 42
+	if arch == "x86_64" {
+		pageSize, gpu = 4096, -1
+	}
 	lines := sample(t, mock+`
 sysctl(){ case "$2" in hw.logicalcpu) echo 10;; hw.memsize) echo 17179869184;; *) echo '{ sec = 1000, usec = 0 }';; esac; }
-uname(){ echo arm64; }
+uname(){ echo `+arch+`; }
 iostat(){
  echo ' cpu load average'
  echo '1 2 3 4 6 90 1 2 3'
@@ -77,7 +93,7 @@ iostat(){
 }
 ioreg(){ echo ' "PerformanceStatistics" = {"Device Utilization %"=42,"other"=5}'; }
 vm_stat(){
- echo 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'
+ echo 'Mach Virtual Memory Statistics: (page size of `+fmt.Sprint(pageSize)+` bytes)'
  echo 'Anonymous pages: 500.'
  echo 'Pages wired down: 100.'
  echo 'Pages occupied by compressor: 10.'
@@ -87,7 +103,7 @@ vm_stat(){
 		t.Fatal(lines)
 	}
 	first, err := parse(lines[0], true, metrics{})
-	if err != nil || first.cpu != -1 || first.gpu != 42 || first.used != 610*16384 || first.arch != "arm64" {
+	if err != nil || first.cpu != -1 || first.gpu != gpu || first.used != int64(610*pageSize) || first.arch != arch {
 		t.Fatal(lines, err)
 	}
 	m, err := parse(lines[1], true, first)
