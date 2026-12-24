@@ -70,6 +70,6 @@ exclude = ["laptop"]
 user = "ubuntu"
 ```
 
-Use the short names shown in the dashboard. Set `user` above the host sections to choose a default SSH username.
+Silk matches `~/.ssh/config` using the short Tailscale name when available and connects to the Tailscale IP. Omit `user` to keep your SSH username. A per-host `user` overrides the global Silk setting.
 
 </details>

@@ -129,7 +129,7 @@ func TestWidths(t *testing.T) {
 }
 
 func TestSSHName(t *testing.T) {
-	p := peer{ip: "100.64.0.1", dnsLabel: "shonie-server"}
+	p := peer{ip: "100.64.0.1", dnsLabel: "shonie-server", keyAlias: "shonie-server"}
 	for _, mode := range []action{openShell, openHtop, sampleMetrics} {
 		cmd := p.command(context.Background(), mode, 3, "")
 		args := strings.Join(cmd.Args, " ")
@@ -297,7 +297,7 @@ func TestSessionIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"prefix None", "macmini", "→", "server", tc.label + " return", "bind-key -n '" + tc.binding + "' kill-session"} {
+		for _, want := range []string{"terminal-overrides ',*:smcup@:rmcup@'", "prefix None", "macmini", "→", "server", tc.label + " return", "bind-key -n '" + tc.binding + "' kill-session"} {
 			if !strings.Contains(conf, want) {
 				t.Fatal(conf)
 			}
@@ -536,5 +536,79 @@ func TestPanePreservesPrompt(t *testing.T) {
 	output, err := exec.Command("/bin/sh", "-c", runInPane, "silk", "printf", "%s", prompt).CombinedOutput()
 	if err != nil || string(output) != prompt {
 		t.Fatal(string(output), err)
+	}
+}
+
+// Use OpenSSH's offline config expansion to check the actual argv for
+// monitoring, shells and htop. No network or user SSH files are needed.
+func TestHostRulesWithIPTrust(t *testing.T) {
+	ssh, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("OpenSSH not installed")
+	}
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("ssh-keygen not installed")
+	}
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	t.Setenv("TEST_SSH", ssh)
+	config := filepath.Join(dir, "config")
+	t.Setenv("TEST_CONFIG", config)
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wrapper := filepath.Join(dir, "ssh")
+	write(wrapper, "#!/bin/sh\nexec \"$TEST_SSH\" -F \"$TEST_CONFIG\" \"$@\"\n")
+	if err := os.Chmod(wrapper, 0700); err != nil {
+		t.Fatal(err)
+	}
+	hosts := filepath.Join(dir, "hosts")
+	ctx := context.Background()
+	for _, tc := range []struct{ port, known, alias, custom string }{
+		{"22", "100.64.0.1", "", ""},
+		{"22", "server", "server", ""},
+		{"2222", "[100.64.0.1]:2222", "", ""},
+		{"2222", "[server]:2222", "[server]:2222", ""},
+		{"2222", "100.64.0.1", "[server]:2222", ""},
+		{"22", "trusted", "trusted", "HostKeyAlias trusted"},
+	} {
+		write(config, fmt.Sprintf("Host server\n User alex\n IdentityFile /tmp/example-key\n HostName ignored.invalid\n Port %s\n UserKnownHostsFile %s\n GlobalKnownHostsFile none\n %s\n", tc.port, hosts, tc.custom))
+		write(hosts, tc.known+" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n")
+		if out, err := exec.Command("ssh-keygen", "-H", "-f", hosts).CombinedOutput(); err != nil {
+			t.Fatal(err, string(out))
+		}
+		p := peer{ip: "100.64.0.1", dnsLabel: "server"}
+		if got := loginHint(ctx, p); got != "ssh-copy-id alex@server" {
+			t.Fatal(got)
+		}
+		for _, mode := range []action{openShell, openHtop, sampleMetrics} {
+			if mode == openHtop {
+				p.user = "ubuntu"
+			} else {
+				p.user = ""
+			}
+			args := p.target(ctx).command(ctx, mode, 3, "").Args
+			data, err := exec.Command("ssh", append([]string{"-G"}, args[1:]...)...).Output()
+			if err != nil {
+				t.Fatal(args, err)
+			}
+			parsed := map[string]string{}
+			for _, line := range strings.Split(string(data), "\n") {
+				k, v, _ := strings.Cut(line, " ")
+				parsed[k] = v
+			}
+			wantUser := "alex"
+			if mode == openHtop {
+				wantUser = "ubuntu"
+			}
+			for k, v := range map[string]string{"host": "server", "hostname": p.ip, "hostkeyalias": tc.alias, "identityfile": "/tmp/example-key", "user": wantUser, "port": tc.port} {
+				if parsed[k] != v {
+					t.Fatalf("%+v: %s = %q, want %q; args %q", tc, k, parsed[k], v, args)
+				}
+			}
+		}
 	}
 }

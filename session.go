@@ -40,7 +40,10 @@ func sessionConfig(origin string, p peer, key string) (string, error) {
 	}
 	// Only the private server reads this file. Leave prefixes to the user's
 	// outer tmux and remote tmux, and reserve one key in the root table.
-	return fmt.Sprintf(`set -g prefix None
+	// Only suppress screen switches on the outer terminal. Programs in the
+	// pane can still use their own alternate screen normally.
+	return fmt.Sprintf(`set -as terminal-overrides ',*:smcup@:rmcup@'
+set -g prefix None
 set -g prefix2 None
 set -s escape-time 10
 set -g status-interval 0

@@ -362,18 +362,19 @@ func run() error {
 	defer closeSessions(dir)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	enter := func() error {
-		if _, err := stty("-icanon", "-echo", "min", "1", "time", "0"); err != nil {
-			return err
-		}
-		fmt.Print("\033[?1049h\033[?25l")
-		return nil
-	}
-	leave := func() { stty(saved); fmt.Print("\033[?25h\033[?1049l") }
-	if err := enter(); err != nil {
+	dashboardMode := func() error {
+		_, err := stty("-icanon", "-echo", "min", "1", "time", "0")
 		return err
 	}
-	defer leave()
+	if err := dashboardMode(); err != nil {
+		return err
+	}
+	// Silk owns the alternate screen for the entire run, including SSH and htop.
+	fmt.Print("\033[?1049h\033[?25l")
+	defer func() {
+		stty(saved)
+		fmt.Print("\033[?25h\033[?1049l")
+	}()
 	d := dashboard{socketDir: dir, rows: map[string]*row{}, order: "name", notice: "Discovering peers…"}
 	inventories := make(chan inventory, 1)
 	updates := make(chan update, 128)
@@ -410,7 +411,8 @@ func run() error {
 		case err := <-sessionDone:
 			sessionDone = nil
 			dashboardInput = ready
-			if e := enter(); e != nil {
+			fmt.Print("\033[?25l")
+			if e := dashboardMode(); e != nil {
 				return e
 			}
 			if err != nil {
@@ -507,7 +509,10 @@ func run() error {
 			}
 			p := r.peer.target(ctx)
 			program := p.command(ctx, mode, c.Refresh, r.socket)
-			leave()
+			if _, err := stty(saved); err != nil {
+				return err
+			}
+			fmt.Print("\033[?25h")
 			dashboardInput = nil
 			sessionRow = r
 			sessionDone = make(chan error, 1)

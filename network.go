@@ -52,10 +52,10 @@ func settings() (config, error) {
 }
 
 type peer struct {
-	name, ip, user string
-	mac, online    bool
-	dnsLabel       string
-	local          bool
+	name, ip, user     string
+	mac, online        bool
+	dnsLabel, keyAlias string
+	local              bool
 }
 type inventory struct {
 	peers map[string]peer
@@ -126,14 +126,68 @@ next:
 
 var validLabel = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
 
-// Pin the connection to the tailnet IP while allowing Host rules by DNS
-// label. Preserve existing address-based trust, including hashed entries.
+// Resolve OpenSSH's Host rules against the short name, but always connect
+// to the tailnet address. Leave authentication to the SSH client.
+func (p peer) sshConfig(ctx context.Context) string {
+	args := []string{"-G", "-o", "HostName=" + p.ip}
+	if p.user != "" {
+		args = append(args, "-l", p.user)
+	}
+	dest := p.dnsLabel
+	if dest == "" {
+		dest = p.ip
+	}
+	data, err := exec.CommandContext(ctx, "ssh", append(args, dest)...).Output()
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
+// HostKeyAlias is a literal lookup name. OpenSSH adds [host]:port itself
+// only when no alias is supplied.
 func (p peer) target(ctx context.Context) peer {
-	if p.dnsLabel != "" {
-		check := exec.CommandContext(ctx, "ssh-keygen", "-F", p.ip)
-		if check.Run() == nil {
-			p.dnsLabel = ""
+	if p.dnsLabel == "" {
+		return p
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	config := p.sshConfig(ctx)
+	if config == "" {
+		return p
+	}
+	port := "22"
+	var files []string
+	for _, line := range strings.Split(config, "\n") {
+		key, value, _ := strings.Cut(line, " ")
+		switch key {
+		case "hostkeyalias":
+			return p // honour the user's explicit alias
+		case "port":
+			port = value
+		case "userknownhostsfile", "globalknownhostsfile":
+			files = append(files, strings.Fields(value)...)
 		}
+	}
+	address, alias := p.ip, p.dnsLabel
+	if port != "22" {
+		address = "[" + address + "]:" + port
+		alias = "[" + alias + "]:" + port
+	}
+	for _, file := range files {
+		if file == "none" {
+			continue
+		}
+		if _, err := os.Stat(file); os.IsNotExist(err) {
+			continue
+		}
+		// Keep existing IP pins (including hashed entries) authoritative.
+		if exec.CommandContext(ctx, "ssh-keygen", "-F", address, "-f", file).Run() == nil {
+			return p
+		}
+	}
+	if ctx.Err() == nil {
+		p.keyAlias = alias
 	}
 	return p
 }
@@ -168,7 +222,10 @@ func (p peer) command(ctx context.Context, mode action, interval int, socket str
 	dest := p.ip
 	if p.dnsLabel != "" {
 		dest = p.dnsLabel
-		args = append(args, "-o", "HostName="+p.ip, "-o", "HostKeyAlias="+dest)
+		args = append(args, "-o", "HostName="+p.ip)
+		if p.keyAlias != "" {
+			args = append(args, "-o", "HostKeyAlias="+p.keyAlias)
+		}
 	}
 	if p.user != "" {
 		args = append(args, "-l", p.user)

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -20,14 +19,12 @@ var shellUser = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$`)
 func loginHint(ctx context.Context, p peer) string {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	p = p.target(ctx)
 	host := p.ip
 	if p.dnsLabel != "" {
 		host = p.dnsLabel
 	}
 	if p.user == "" {
-		data, _ := exec.CommandContext(ctx, "ssh", "-G", "-o", "HostName="+p.ip, host).Output()
-		for _, line := range strings.Split(string(data), "\n") {
+		for _, line := range strings.Split(p.sshConfig(ctx), "\n") {
 			if user, ok := strings.CutPrefix(line, "user "); ok {
 				p.user = user
 				break
