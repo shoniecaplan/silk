@@ -1,12 +1,9 @@
-package main
+package app
 
 import (
 	"fmt"
 	"io"
 )
-
-// Release builds supply this through -ldflags.
-var version = "dev"
 
 const usage = `Silk — terminal dashboard and SSH launcher for Tailscale
 
@@ -22,7 +19,8 @@ Requires the Tailscale CLI and OpenSSH for remote machines, and tmux for session
 Optional configuration lives in ~/.config/silk/config.toml.
 `
 
-func cli(args []string, out io.Writer) error {
+// Run handles command-line flags or opens the dashboard.
+func Run(args []string, out io.Writer, version string) error {
 	if len(args) == 0 {
 		return run()
 	}

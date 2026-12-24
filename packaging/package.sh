@@ -11,8 +11,9 @@ fi
 name="silk-$version"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/$name"
-cp LICENSE README.md go.mod go.sum ./*.go "$work/$name/"
+mkdir -p "$work/$name/internal/app"
+cp LICENSE README.md go.mod go.sum main.go "$work/$name/"
+cp internal/app/*.go "$work/$name/internal/app/"
 mkdir -p dist/Formula
 archive="dist/$name.tar.gz"
 COPYFILE_DISABLE=1 tar -C "$work" -czf "$archive" "$name"

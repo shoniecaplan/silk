@@ -1,4 +1,4 @@
-package main
+package app
 
 import (
 	"strings"
@@ -6,16 +6,17 @@ import (
 )
 
 func TestCLIWithoutTerminal(t *testing.T) {
+	const version = "1.2.3"
 	t.Setenv("PATH", "")
 	for _, tc := range []struct{ flag, want string }{
 		{"--version", "silk " + version}, {"-v", "silk " + version}, {"--help", "Usage"}, {"-h", "Usage"},
 	} {
 		var out strings.Builder
-		if err := cli([]string{tc.flag}, &out); err != nil || !strings.Contains(out.String(), tc.want) {
+		if err := Run([]string{tc.flag}, &out, version); err != nil || !strings.Contains(out.String(), tc.want) {
 			t.Fatalf("%s: %v %q", tc.flag, err, out.String())
 		}
 	}
-	if err := cli([]string{"--unknown"}, &strings.Builder{}); err == nil {
+	if err := Run([]string{"--unknown"}, &strings.Builder{}, version); err == nil {
 		t.Fatal("accepted unknown flag")
 	}
 }
