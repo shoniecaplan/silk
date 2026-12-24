@@ -511,3 +511,30 @@ func TestCompactColumns(t *testing.T) {
 		}
 	}
 }
+
+func TestCancelledConnection(t *testing.T) {
+	prev := color
+	color = true
+	defer func() { color = prev }()
+	r := &row{peer: peer{name: "macbook-air", online: true}, state: diagnostic("ssh: connect to host example port 22: Operation timed out").message("ssh failed"), socket: filepath.Join(t.TempDir(), "missing"), retry: make(chan struct{}, 1)}
+	r.afterSession()
+	if r.state != sshTimeout || len(r.retry) != 0 {
+		t.Fatal("cancelled SSH was treated as a login")
+	}
+	line := r.format(true, 100)
+	if !strings.Contains(line, "○ macbook-air") || !strings.HasPrefix(line, "\033[90m") {
+		t.Fatal(line)
+	}
+	r.state = loginRequired
+	if !strings.Contains(r.format(true, 100), paint(33, "●")) {
+		t.Fatal("expected yellow login indicator")
+	}
+}
+
+func TestPanePreservesPrompt(t *testing.T) {
+	const prompt = "user@host's password: "
+	output, err := exec.Command("/bin/sh", "-c", runInPane, "silk", "printf", "%s", prompt).CombinedOutput()
+	if err != nil || string(output) != prompt {
+		t.Fatal(string(output), err)
+	}
+}

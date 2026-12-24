@@ -124,7 +124,8 @@ func (r *row) format(selected bool, width int) string {
 		code = 33
 	}
 	dot := paint(code, symbol)
-	if !r.online {
+	dim := !r.online || r.state == sshTimeout || r.state == "connecting"
+	if dim {
 		dot = "○"
 	}
 	name := clip(r.name, nameWidth)
@@ -135,7 +136,7 @@ func (r *row) format(selected bool, width int) string {
 	prefix := fmt.Sprintf("%s%s %-*s%s", marker, dot, nameWidth, name, hostGap)
 	if r.state != "" {
 		line := prefix + strings.Repeat(" ", len(cores)) + clip(r.state, width-nameWidth-4-len(hostGap)-len(cores))
-		if !r.online {
+		if dim {
 			return paint(90, line)
 		}
 		return line
@@ -189,6 +190,17 @@ func (d *dashboard) apply(ctx context.Context, inv inventory, c config, out chan
 			r.retry = make(chan struct{}, 1)
 			go r.monitor(child, c.Refresh, out)
 		}
+	}
+}
+
+// Closing tmux can also mean the user cancelled a pending SSH connection.
+// Only an authenticated OpenSSH master leaves a reusable control socket.
+func (r *row) afterSession() {
+	if r.local || r.state == "" {
+		return
+	}
+	if info, err := os.Stat(r.socket); err == nil && info.Mode()&os.ModeSocket != 0 {
+		r.retryFailed()
 	}
 }
 
@@ -292,6 +304,12 @@ func (d *dashboard) draw() {
 			msg += " · Use SSH keys or Tailscale SSH for auto-login"
 		}
 	}
+	if msg == "" && d.selected != nil && d.selected.state == sshTimeout {
+		msg = "Tailscale online · SSH timed out"
+		if w >= 52 {
+			msg += " · r to retry"
+		}
+	}
 	help := "↑↓ select  enter ssh  h htop  c cpu  m ram  n name  r refresh  q quit"
 	if w < 70 {
 		help = "↑↓ move  enter ssh  h htop  r refresh  q quit"
@@ -299,8 +317,9 @@ func (d *dashboard) draw() {
 	if w < 46 {
 		help = "↑↓ move  enter ssh  h htop  q quit"
 	}
-	lines = append(lines, clip(msg, w), paint(90, help))
-	fmt.Print("\033[H" + strings.Join(lines, "\033[K\r\n") + "\033[J")
+	// Clear stale rows, then place the two footer lines without scrolling.
+	fmt.Printf("\033[H%s\033[K\r\n\033[J\033[%d;1H%s\033[%d;1H%s",
+		strings.Join(lines, "\033[K\r\n"), h-1, clip(msg, w), h, paint(90, help))
 }
 
 func stty(args ...string) (string, error) {
@@ -392,7 +411,7 @@ func run() error {
 			if err != nil {
 				d.notice = err.Error()
 			} else {
-				sessionRow.retryFailed()
+				sessionRow.afterSession()
 			}
 			sessionRow = nil
 			dirty = true

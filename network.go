@@ -189,7 +189,10 @@ func (p peer) command(ctx context.Context, mode action, interval int, socket str
 // Retain only a bounded diagnostic even on a long-lived connection.
 type diagnostic string
 
-const loginRequired = "login required"
+const (
+	loginRequired = "login required"
+	sshTimeout    = "SSH timed out"
+)
 
 func (d *diagnostic) Write(b []byte) (int, error) {
 	s := string(*d) + string(b)
@@ -212,7 +215,7 @@ func (d diagnostic) message(fallback string) string {
 	case strings.Contains(lower, "connection refused"):
 		return "SSH connection refused"
 	case strings.Contains(lower, "timed out"):
-		return "SSH timed out"
+		return sshTimeout
 	}
 	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
 		s = s[i+1:]
@@ -293,6 +296,9 @@ func (r *row) stream(ctx context.Context, interval int, send func(metrics, strin
 	}
 	err = cmd.Wait()
 	if ctx.Err() != nil {
+		if !r.local {
+			return sshTimeout
+		}
 		return "timeout"
 	}
 	if !r.local && cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 255 {
