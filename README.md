@@ -21,7 +21,6 @@ brew install shoniecaplan/tap/silk
 silk
 ```
 
-<br>
 
 ### **APT**
 > Debian 12+ or Ubuntu 22.04+ on x86-64 or AArch64
@@ -42,7 +41,6 @@ sudo apt install silk
 silk
 ```
 
-<br>
 
 ### **From source**
 > Must have Go 1.26+ and tmux
