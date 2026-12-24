@@ -1,16 +1,12 @@
 # Silk
 
-A terminal dashboard and SSH launcher for your Tailscale network.
+Minimal SSH launcher for your Tailscale network.
 
-```text
-silk  2/3 online
-    HOST ↑               CORES  CPU    RAM (GiB)     GPU
-  ◆ macmini                 12    4%     5.6/24.0     1%
-› ● server                  24   12%     8.7/61.3
-  ○ laptop                      offline
-```
+<img width="2652" height="1204" alt="silk-first" src="https://github.com/user-attachments/assets/96df8e89-6bb4-4587-b4cb-41f041ffb0f9" />
 
-Pick a machine and press **Enter** to open a shell. The bottom bar shows where you are. Press **Ctrl+]** to disconnect and return to the dashboard.
+> Pick a machine and press `Enter` to open a shell. The bottom bar shows where you are. Press `Ctrl+]` to disconnect and return to the dashboard.
+
+<img width="2652" height="1204" alt="silk-second" src="https://github.com/user-attachments/assets/5f213e34-d91d-4139-8268-9dc14d6faca5" />
 
 ## Quick start
 
