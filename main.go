@@ -36,6 +36,11 @@ func meter(value float64, n int, label string) string {
 	if n == 0 {
 		return label
 	}
+	// Never convert a non-finite or out-of-range fill count to an integer.
+	if math.IsNaN(value) {
+		value = 0
+	}
+	value = min(100, max(0, value))
 	filled := int(math.Round(value * float64(n) / 100))
 	code := 32
 	if value >= 90 {
@@ -148,9 +153,14 @@ func (r *row) format(selected bool, width int) string {
 		}
 		return line
 	}
-	const gib = 1 << 30
-	label := fmt.Sprintf("%5.1f", float64(r.used)/gib) + paint(90, fmt.Sprintf("/%-5.1f", float64(r.total)/gib))
-	ram := meter(100*float64(r.used)/float64(r.total), n, label)
+	var ram string
+	if r.total <= 0 {
+		ram = strings.Repeat(" ", ramWidth)
+	} else {
+		const gib = 1 << 30
+		label := fmt.Sprintf("%5.1f", float64(r.used)/gib) + paint(90, fmt.Sprintf("/%-5.1f", float64(r.total)/gib))
+		ram = meter(100*float64(r.used)/float64(r.total), n, label)
+	}
 	return prefix + cores + fmt.Sprintf("%s%s%s  %s", percent(r.cpu, n), gap, ram, percent(float64(r.gpu), n)) + platform
 }
 

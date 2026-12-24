@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -639,6 +640,32 @@ func TestOnlineCountMatchesMarkers(t *testing.T) {
 		}
 		if count != tc.want {
 			t.Errorf("state %q: got %d/5, want %d/5", tc.state, count, tc.want)
+		}
+	}
+}
+
+func TestMissingRAM(t *testing.T) {
+	prev := color
+	color = false
+	defer func() { color = prev }()
+	r := row{peer: peer{local: true, online: true}, metrics: metrics{cpu: 50, gpu: 25}}
+	for _, w := range []int{48, 80, 100} {
+		header := (*row)(nil).format(false, w)
+		line := []rune(r.format(true, w))
+		ram := string(line[strings.Index(header, "RAM"):strings.Index(header, "GPU")])
+		if strings.TrimSpace(ram) != "" || !strings.Contains(string(line), "25%") {
+			t.Fatalf("width %d: %s", w, string(line))
+		}
+	}
+}
+
+func TestMeterBounds(t *testing.T) {
+	prev := color
+	color = false
+	defer func() { color = prev }()
+	for _, value := range []float64{-100, 101, 200, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if got := meter(value, 5, "x"); len([]rune(got)) != 7 {
+			t.Errorf("%v: %q", value, got)
 		}
 	}
 }
