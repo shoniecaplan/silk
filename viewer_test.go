@@ -358,3 +358,36 @@ func TestRAMTotalColor(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricSpacing(t *testing.T) {
+	prev := color
+	defer func() { color = prev }()
+	color = false
+	r := row{peer: peer{name: "shonie-macmini", online: true, mac: true}, metrics: metrics{cores: 12, used: 6 << 30, total: 24 << 30, gpu: 0, arch: "aarch64"}}
+	for w := 40; w <= 120; w++ {
+		header := (*row)(nil).format(false, w)
+		for _, v := range []float64{1, 12, 100} {
+			r.cpu = v
+			line := r.format(false, w)
+			if len([]rune(line)) > w {
+				t.Fatal(w, line)
+			}
+			if w < 77 {
+				continue
+			}
+			cells := []rune(line)
+			ram := strings.Index(header, "RAM (GiB)")
+			gpu := strings.Index(header, "GPU")
+			if cells[ram] != '━' || cells[gpu] != '─' {
+				t.Fatal(w, header, line)
+			}
+			cpu := string(cells[strings.Index(header, "CPU"):ram])
+			if !strings.Contains(cpu, fmt.Sprintf(" %2.0f%%", v)) || !strings.HasSuffix(cpu, "  ") {
+				t.Fatal(w, cpu)
+			}
+			if w == 80 || w == 110 {
+				t.Log(line)
+			}
+		}
+	}
+}

@@ -44,7 +44,12 @@ func percent(v float64, n int) string {
 	if v < 0 {
 		return strings.Repeat(" ", n+5)
 	}
-	return meter(v, n, fmt.Sprintf("%3.0f%%", v))
+	label := fmt.Sprintf("%3.0f%%", v)
+	// Move one padding cell to the column gap, keeping room for 100%.
+	if n > 0 && label[0] == ' ' {
+		label = label[1:] + " "
+	}
+	return meter(v, n, label)
 }
 func clip(s string, n int) string {
 	if len(s) <= n {
@@ -84,11 +89,18 @@ func (r *row) format(selected bool, width int) string {
 			platform = "  " + osName + "/" + clip(arch, 7)
 		}
 	}
+	// Spend spare width on separation only after the hostname fits.
+	gap := "  "
+	if n > 0 {
+		extra := min(3, max(0, width-fixed-20))
+		gap += strings.Repeat(" ", extra)
+		fixed += extra
+	}
 	nameWidth := min(20, max(7, width-fixed))
 	cpuWidth := 5 + n
 	ramWidth := 12 + n
 	if r == nil {
-		return fmt.Sprintf("    %-*s %s%-*s  %-*s  %-*s%s", nameWidth, "HOST", cores, cpuWidth, "CPU", ramWidth, "RAM (GiB)", cpuWidth, "GPU", platform)
+		return fmt.Sprintf("    %-*s %s%-*s%s%-*s  %-*s%s", nameWidth, "HOST", cores, cpuWidth, "CPU", gap, ramWidth, "RAM (GiB)", cpuWidth, "GPU", platform)
 	}
 	marker := "  "
 	if selected {
@@ -117,7 +129,7 @@ func (r *row) format(selected bool, width int) string {
 	const gib = 1 << 30
 	label := fmt.Sprintf("%5.1f", float64(r.used)/gib) + paint(90, fmt.Sprintf("/%-5.1f", float64(r.total)/gib))
 	ram := meter(100*float64(r.used)/float64(r.total), n, label)
-	return prefix + cores + fmt.Sprintf("%s  %s  %s", percent(r.cpu, n), ram, percent(float64(r.gpu), n)) + platform
+	return prefix + cores + fmt.Sprintf("%s%s%s  %s", percent(r.cpu, n), gap, ram, percent(float64(r.gpu), n)) + platform
 }
 
 type dashboard struct {
