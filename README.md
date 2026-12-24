@@ -4,20 +4,26 @@ Minimal SSH launcher for your Tailscale network.
 
 <img width="2652" height="1204" alt="silk-first" src="https://github.com/user-attachments/assets/96df8e89-6bb4-4587-b4cb-41f041ffb0f9" />
 
-> Pick a machine and press `Enter` to open a shell. The bottom bar shows where you are. Press `Ctrl+]` to disconnect and return to the dashboard.
+> Pick a machine and press `Enter` to open a shell. The bottom bar shows where you are.
 
 <img width="2652" height="1204" alt="silk-second" src="https://github.com/user-attachments/assets/5f213e34-d91d-4139-8268-9dc14d6faca5" />
 
+> Press `Ctrl+]` to disconnect and return to the dashboard.
+
 ## Install
 
-Silk runs on macOS and Linux. Sign in to Tailscale and make sure `tailscale` and `ssh` are on your PATH. Silk reads remote metrics over SSH. Only the viewer machine needs Silk and tmux.
+Silk runs on macOS and Linux. Only the viewer machine needs Silk.
 
-**Homebrew** · Planned for the first release. The tap is not published yet.
+**Homebrew** · Includes tmux as a dependency.
 
 ```sh
 brew install shoniecaplan/tap/silk
 silk
 ```
+
+Silk uses Tailscale SSH or your existing SSH keys. It never stores passwords.
+
+Sign in to Tailscale and make sure `tailscale` and `ssh` are on your `PATH`.
 
 **From source** · With Go 1.26+ and tmux, run these commands in the project directory.
 
@@ -26,7 +32,7 @@ go build -trimpath -o silk .
 ./silk
 ```
 
-If a machine needs a login, select it and press **Enter**. Press **?** for automatic login help.
+If a machine requires login, select it and press `Enter` to sign in or `?` for help setting up automatic login.
 
 ## Keys
 
