@@ -21,9 +21,23 @@ brew install shoniecaplan/tap/silk
 silk
 ```
 
-Silk uses Tailscale SSH or your existing SSH keys. It never stores passwords.
+**APT** · Debian 12+ or Ubuntu 22.04+ on x86-64 or AArch64. APT installs tmux and OpenSSH automatically.
 
-Sign in to Tailscale and make sure `tailscale` and `ssh` are on your `PATH`.
+Download the repository file, which includes Silk’s public signing key.
+
+```sh
+curl -fsSLo silk.sources https://shoniecaplan.github.io/silk/silk.sources
+sha256sum silk.sources
+```
+
+Continue only if the checksum matches `site/silk.sources` in the [latest successful APT deployment](https://github.com/shoniecaplan/silk/actions/workflows/apt.yml) summary.
+
+```sh
+sudo install -m 0644 silk.sources /etc/apt/sources.list.d/silk.sources
+sudo apt update
+sudo apt install silk
+silk
+```
 
 **From source** · With Go 1.26+ and tmux, run these commands in the project directory.
 
@@ -31,6 +45,10 @@ Sign in to Tailscale and make sure `tailscale` and `ssh` are on your `PATH`.
 go build -trimpath -o silk .
 ./silk
 ```
+
+Silk uses Tailscale SSH or your existing SSH keys. It never stores passwords.
+
+Sign in to Tailscale and make sure `tailscale` and `ssh` are on your `PATH`.
 
 If a machine requires login, select it and press `Enter` to sign in or `?` for help setting up automatic login.
 
