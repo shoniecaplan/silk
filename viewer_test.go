@@ -332,3 +332,17 @@ func TestDashboardHeadingsAndMeters(t *testing.T) {
 		}
 	}
 }
+
+func TestOfflineRowColor(t *testing.T) {
+	prev := color
+	defer func() { color = prev }()
+	r := row{peer: peer{name: "xps13"}, state: "offline"}
+	for _, selected := range []bool{true, false} {
+		color = false
+		plain := r.format(selected, 80)
+		color = true
+		if got := r.format(selected, 80); got != paint(90, plain) || !strings.Contains(plain, "○ xps13") || !strings.HasSuffix(plain, "offline") {
+			t.Fatal(got)
+		}
+	}
+}

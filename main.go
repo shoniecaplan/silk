@@ -98,16 +98,21 @@ func (r *row) format(selected bool, width int) string {
 	if r.local {
 		symbol = "◆"
 	}
-	if !r.online {
-		symbol, code = "○", 90
-	} else if r.state != "" {
+	if r.state != "" {
 		code = 33
 	}
 	dot := paint(code, symbol)
+	if !r.online {
+		dot = "○"
+	}
 	name := clip(r.name, nameWidth)
 	prefix := fmt.Sprintf("%s%s %-*s ", marker, dot, nameWidth, name)
 	if r.state != "" {
-		return prefix + strings.Repeat(" ", len(cores)) + clip(r.state, width-nameWidth-5-len(cores))
+		line := prefix + strings.Repeat(" ", len(cores)) + clip(r.state, width-nameWidth-5-len(cores))
+		if !r.online {
+			return paint(90, line)
+		}
+		return line
 	}
 	const gib = 1 << 30
 	label := fmt.Sprintf("%5.1f/%-5.1f", float64(r.used)/gib, float64(r.total)/gib)
