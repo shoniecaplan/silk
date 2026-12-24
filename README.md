@@ -25,19 +25,14 @@ silk
 ### **APT**
 > Debian 12+ or Ubuntu 22.04+ on x86-64 or AArch64
 
-Download the repository file, which includes Silk’s public signing key.
+Verify the repository file and install Silk.
 
 ```sh
-curl -fsSLo silk.sources https://shoniecaplan.github.io/silk/silk.sources
-sha256sum silk.sources
-```
-
-Continue only if the checksum matches `site/silk.sources` in the [latest successful APT deployment](https://github.com/shoniecaplan/silk/actions/workflows/apt.yml) summary.
-
-```sh
-sudo install -m 0644 silk.sources /etc/apt/sources.list.d/silk.sources
-sudo apt update
-sudo apt install silk
+curl -fsSLo silk.sources https://shoniecaplan.github.io/silk/silk.sources &&
+echo '33f02351c4b40b1ab1c469527322d850a3e117b19cda9eecf1e0aac54c395eaf  silk.sources' | sha256sum -c - &&
+sudo install -m 0644 silk.sources /etc/apt/sources.list.d/silk.sources &&
+sudo apt update &&
+sudo apt install silk &&
 silk
 ```
 

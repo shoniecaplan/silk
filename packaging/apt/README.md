@@ -6,21 +6,7 @@ Sign in to Tailscale first. APT installs tmux and the OpenSSH client automatical
 
 ## Install
 
-After the first release is published to APT, download the repository file. It includes Silk’s public signing key.
-
-```sh
-curl -fsSLo silk.sources https://shoniecaplan.github.io/silk/silk.sources
-sha256sum silk.sources
-```
-
-Compare the checksum with `site/silk.sources` in the [latest successful APT deployment](https://github.com/shoniecaplan/silk/actions/workflows/apt.yml). Continue only if they match.
-
-```sh
-sudo install -m 0644 silk.sources /etc/apt/sources.list.d/silk.sources
-sudo apt update
-sudo apt install silk
-silk --version
-```
+Follow the [APT instructions](../../README.md#apt) to verify the repository file and install Silk. The file includes the public signing key.
 
 Future releases arrive through `apt upgrade`.
 
@@ -41,7 +27,7 @@ The [APT workflow](../../.github/workflows/apt.yml) publishes the latest stable 
    ./packaging/apt/setup-key.sh
    ```
 
-   The script saves the private key in the `APT_SIGNING_KEY` environment secret and the fingerprint in `APT_FINGERPRINT`. The key has no passphrase or expiry. **Keep an encrypted backup of `~/.gnupg-silk-apt`.** Changing keys requires users to replace `silk.sources`.
+   The script saves the private key in the `APT_SIGNING_KEY` environment secret and the fingerprint in `APT_FINGERPRINT`. The key has no passphrase or expiry. **Keep an encrypted backup of `~/.gnupg-silk-apt`.** Changing keys requires users to replace `silk.sources`. If the file changes, verify its contents and update the SHA-256 in the main README before publishing.
 
 4. Once the workflow passes on `master`, select **Actions → APT → Run workflow → master**.
 5. Check the fingerprint in the run summary against the setup output, then follow the install steps above.

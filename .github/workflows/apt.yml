@@ -102,6 +102,13 @@ jobs:
           packaging/apt/repository.sh packages site "$APT_FINGERPRINT"
           echo "Silk APT signing fingerprint: $APT_FINGERPRINT" >> "$GITHUB_STEP_SUMMARY"
           sha256sum site/silk.sources >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the README checksum before publishing
+        run: |
+          checksum=$(cd site && sha256sum silk.sources)
+          grep -Fq "$checksum" README.md || {
+            echo "::error::The README checksum does not match $checksum"
+            exit 1
+          }
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
