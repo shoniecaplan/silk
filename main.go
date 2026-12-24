@@ -148,6 +148,7 @@ func (r *row) format(selected bool, width int) string {
 }
 
 type dashboard struct {
+	help          *helpView
 	rows          map[string]*row
 	selected      *row
 	local         *row
@@ -277,6 +278,10 @@ func (d *dashboard) draw() {
 		fmt.Print("\033[H\033[JResize to 40x6 or larger")
 		return
 	}
+	if d.help != nil {
+		fmt.Print(d.help.frame(w, h))
+		return
+	}
 	rows := d.sorted()
 	idx, online := 0, 0
 	for i, r := range rows {
@@ -299,10 +304,7 @@ func (d *dashboard) draw() {
 		msg = "No Linux or macOS peers found"
 	}
 	if msg == "" && d.selected != nil && d.selected.state == loginRequired {
-		msg = "Enter to log in"
-		if w >= 64 {
-			msg += " · Use SSH keys or Tailscale SSH for auto-login"
-		}
+		msg = "Enter to log in  ·  ? automatic login"
 	}
 	if msg == "" && d.selected != nil && d.selected.state == sshTimeout {
 		msg = "Tailscale online · SSH timed out"
@@ -310,12 +312,15 @@ func (d *dashboard) draw() {
 			msg += " · r to retry"
 		}
 	}
-	help := "↑↓ select  enter ssh  h htop  c cpu  m ram  n name  r refresh  q quit"
-	if w < 70 {
-		help = "↑↓ move  enter ssh  h htop  r refresh  q quit"
+	help := "↑↓ select  enter ssh  h htop  c cpu  m ram  n name  r refresh  ? help  q quit"
+	if w < 78 {
+		help = "↑↓ move  enter ssh  h htop  r refresh  ? help  q quit"
 	}
-	if w < 46 {
-		help = "↑↓ move  enter ssh  h htop  q quit"
+	if w < 54 {
+		help = "↑↓ move  enter ssh  h htop  ? help  q quit"
+	}
+	if w < 43 {
+		help = "↑↓ move  enter ssh  h htop  ? help  q"
 	}
 	// Clear stale rows, then place the two footer lines without scrolling.
 	fmt.Printf("\033[H%s\033[K\r\n\033[J\033[%d;1H%s\033[%d;1H%s",
@@ -458,8 +463,15 @@ func run() error {
 			return err
 		}
 		dirty = true
+		key := string(buf[:n])
+		if d.help != nil {
+			d.help = d.help.handle(key)
+			continue
+		}
 		rows := d.sorted()
-		switch string(buf[:n]) {
+		switch key {
+		case "?":
+			d.help = openHelp(ctx, d.selected, c.ReturnKey)
 		case "q":
 			return nil
 		case "c":

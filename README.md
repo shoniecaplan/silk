@@ -33,15 +33,26 @@ Silk uses SSH to read remote metrics. If a machine needs a login, select it and 
 | `Ctrl+]` | Return to Silk |
 | `c` `m` `n` | Sort by CPU, RAM, or name |
 | `r` | Refresh the machine list |
+| `?` | Show shortcuts and automatic login help for the selected machine |
 | `q` | Quit Silk |
 
 <details>
-<summary>Why does Silk ask me to log in again?</summary>
+<summary>Automatic login</summary>
 
-Silk uses your system SSH client and never saves passwords. For automatic monitoring, check the remote username and use your existing SSH setup.
+Select a remote machine and press **?** for its SSH command. **Esc** returns to the dashboard. Silk never saves passwords.
 
-- **OpenSSH** — Check that your key is available to your SSH agent. If the server needs your public key, use [ssh-copy-id](https://manpages.debian.org/trixie/openssh-client/ssh-copy-id.1.en.html).
-- **[Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh)** — Check that the destination accepts Tailscale SSH and your tailnet policy allows the login. Your policy may require periodic sign-in.
+**OpenSSH** — Use an existing key or run `ssh-keygen -t ed25519` locally to create one. Keep existing keys intact. If the key has a passphrase, load it into your SSH agent with `ssh-add`.
+
+Run the suggested [ssh-copy-id](https://manpages.debian.org/trixie/openssh-client/ssh-copy-id.1.en.html) command on your own machine to install your public key. Verify the host fingerprint before accepting it. For example, with the account `alex` on `server`
+
+```sh
+ssh-copy-id alex@server
+ssh -o BatchMode=yes -o ControlPath=none alex@server true
+```
+
+The second command checks a fresh login. If it succeeds, press **r** in Silk.
+
+**[Tailscale SSH](https://tailscale.com/docs/features/tailscale-ssh)** — Enable it on the destination and allow the account in your tailnet policy. You can skip copying keys. Your policy may require periodic sign-in.
 
 </details>
 
