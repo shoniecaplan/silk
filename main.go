@@ -77,7 +77,11 @@ func (r *row) format(selected bool, width int) string {
 			if r.mac {
 				osName = "macOS"
 			}
-			platform = "  " + osName + "/" + clip(r.arch, 7)
+			arch := r.arch
+			if arch == "arm64" {
+				arch = "aarch64"
+			}
+			platform = "  " + osName + "/" + clip(arch, 7)
 		}
 	}
 	nameWidth := min(20, max(7, width-fixed))

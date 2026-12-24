@@ -219,7 +219,7 @@ func TestPlatformAlignment(t *testing.T) {
 		for _, gpu := range []int{-1, 0, 100} {
 			r.gpu = gpu
 			line := r.format(true, w)
-			prefix, ok := strings.CutSuffix(line, "macOS/arm64")
+			prefix, ok := strings.CutSuffix(line, "macOS/aarch64")
 			if !ok || len([]rune(prefix)) != strings.Index(header, "OS/ARCH") {
 				t.Fatalf("width %d GPU %d\n%s\n%s", w, gpu, header, line)
 			}
