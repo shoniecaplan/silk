@@ -26,10 +26,15 @@ func paint(code int, s string) string {
 	}
 	return fmt.Sprintf("\033[%dm%s\033[0m", code, s)
 }
+func meterWidth(n, labelWidth int) int {
+	if n == 0 {
+		return labelWidth
+	}
+	return n + 1 + labelWidth
+}
 func meter(value float64, n int, label string) string {
 	if n == 0 {
-		// Preserve the separator column when the bar is hidden.
-		return label + " "
+		return label
 	}
 	filled := int(math.Round(value * float64(n) / 100))
 	code := 32
@@ -42,7 +47,7 @@ func meter(value float64, n int, label string) string {
 }
 func percent(v float64, n int) string {
 	if v < 0 {
-		return strings.Repeat(" ", n+5)
+		return strings.Repeat(" ", meterWidth(n, 4))
 	}
 	label := fmt.Sprintf("%3.0f%%", v)
 	// Move one padding cell to the column gap, keeping room for 100%.
@@ -65,7 +70,14 @@ func (r *row) format(selected bool, width int) string {
 		n = 5
 	}
 	// Reserve space for the optional columns before sizing the hostname.
-	fixed := 31 + 3*n
+	cpuWidth, ramWidth := meterWidth(n, 4), meterWidth(n, 11)
+	hostGap := " "
+	cpuHeader, ramHeader, gpuHeader := "CPU", "RAM (GiB)", "GPU"
+	if n == 0 {
+		hostGap = "  "
+		cpuHeader, ramHeader, gpuHeader = " CPU", " RAM (GiB)", " GPU"
+	}
+	fixed := 4 + len(hostGap) + 2*cpuWidth + ramWidth + 4
 	cores, platform := "", ""
 	if width >= 52 {
 		fixed += 7
@@ -97,10 +109,8 @@ func (r *row) format(selected bool, width int) string {
 		fixed += extra
 	}
 	nameWidth := min(20, max(7, width-fixed))
-	cpuWidth := 5 + n
-	ramWidth := 12 + n
 	if r == nil {
-		return fmt.Sprintf("    %-*s %s%-*s%s%-*s  %-*s%s", nameWidth, "HOST", cores, cpuWidth, "CPU", gap, ramWidth, "RAM (GiB)", cpuWidth, "GPU", platform)
+		return fmt.Sprintf("    %-*s%s%s%-*s%s%-*s  %-*s%s", nameWidth, "HOST", hostGap, cores, cpuWidth, cpuHeader, gap, ramWidth, ramHeader, cpuWidth, gpuHeader, platform)
 	}
 	marker := "  "
 	if selected {
@@ -118,9 +128,13 @@ func (r *row) format(selected bool, width int) string {
 		dot = "○"
 	}
 	name := clip(r.name, nameWidth)
-	prefix := fmt.Sprintf("%s%s %-*s ", marker, dot, nameWidth, name)
+	if n == 0 && len(r.name) > nameWidth {
+		tail := nameWidth / 2
+		name = r.name[:nameWidth-tail-1] + "…" + r.name[len(r.name)-tail:]
+	}
+	prefix := fmt.Sprintf("%s%s %-*s%s", marker, dot, nameWidth, name, hostGap)
 	if r.state != "" {
-		line := prefix + strings.Repeat(" ", len(cores)) + clip(r.state, width-nameWidth-5-len(cores))
+		line := prefix + strings.Repeat(" ", len(cores)) + clip(r.state, width-nameWidth-4-len(hostGap)-len(cores))
 		if !r.online {
 			return paint(90, line)
 		}

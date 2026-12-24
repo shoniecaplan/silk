@@ -488,3 +488,26 @@ echo "8 100 50 1073741824 8589934592 x86_64 -1"
 		t.Fatal("healthy monitor should not restart")
 	}
 }
+
+func TestCompactColumns(t *testing.T) {
+	prev := color
+	color = false
+	defer func() { color = prev }()
+	d := dashboard{order: "name"}
+	r := row{peer: peer{name: "shonie-macmini", online: true, local: true, mac: true}, metrics: metrics{cores: 12, cpu: 2, gpu: 0, used: 6 << 30, total: 24 << 30, arch: "aarch64"}}
+	for w := 40; w < 77; w++ {
+		header := d.headings(w)
+		line := []rune(r.format(true, w))
+		for _, key := range []string{"CPU", "GPU"} {
+			if line[len([]rune(header[:strings.Index(header, key)]))+2] != '%' {
+				t.Fatal(w, header, string(line))
+			}
+		}
+		if line[len([]rune(header[:strings.Index(header, "RAM (GiB)")]))+4] != '/' {
+			t.Fatal(w, header, string(line))
+		}
+		if w == 41 || w == 52 || w == 64 {
+			t.Logf("\n%s\n%s", header, string(line))
+		}
+	}
+}
