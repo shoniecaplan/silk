@@ -62,6 +62,13 @@ func clip(s string, n int) string {
 	}
 	return s[:n]
 }
+
+// Keep the header count and status marker in sync. Tailscale presence
+// alone still permits retrying SSH, even when a peer has timed out.
+func (r *row) countsAsOnline() bool {
+	return r.online && r.state != sshTimeout && r.state != "connecting"
+}
+
 func (r *row) format(selected bool, width int) string {
 	n := 0
 	if width >= 96 {
@@ -124,7 +131,7 @@ func (r *row) format(selected bool, width int) string {
 		code = 33
 	}
 	dot := paint(code, symbol)
-	dim := !r.online || r.state == sshTimeout || r.state == "connecting"
+	dim := !r.countsAsOnline()
 	if dim {
 		dot = "○"
 	}
@@ -288,7 +295,7 @@ func (d *dashboard) draw() {
 		if r == d.selected {
 			idx = i
 		}
-		if r.online {
+		if r.countsAsOnline() {
 			online++
 		}
 	}

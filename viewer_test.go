@@ -612,3 +612,33 @@ func TestHostRulesWithIPTrust(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlineCountMatchesMarkers(t *testing.T) {
+	air := &row{peer: peer{online: true, name: "macbook-air"}}
+	rows := []*row{
+		{peer: peer{local: true, online: true}, metrics: metrics{total: 1}},
+		{peer: peer{online: true}, metrics: metrics{total: 1}},
+		{peer: peer{online: true}, state: loginRequired},
+		air,
+		{state: "offline"},
+	}
+	for _, tc := range []struct {
+		state string
+		want  int
+	}{{"connecting", 3}, {sshTimeout, 3}, {loginRequired, 4}, {"", 4}} {
+		air.state = tc.state
+		air.total = 1
+		count := 0
+		for _, r := range rows {
+			if r.countsAsOnline() {
+				count++
+			}
+			if strings.Contains(r.format(false, 90), "○") == r.countsAsOnline() {
+				t.Fatalf("marker mismatch for %q", r.state)
+			}
+		}
+		if count != tc.want {
+			t.Errorf("state %q: got %d/5, want %d/5", tc.state, count, tc.want)
+		}
+	}
+}
