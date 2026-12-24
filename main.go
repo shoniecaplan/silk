@@ -38,7 +38,7 @@ func meter(value float64, n int, label string) string {
 	} else if value >= 70 {
 		code = 33
 	}
-	return paint(code, strings.Repeat("█", filled)) + paint(90, strings.Repeat("░", n-filled)) + " " + label
+	return paint(code, strings.Repeat("━", filled)) + paint(90, strings.Repeat("─", n-filled)) + " " + label
 }
 func percent(v float64, n int) string {
 	if v < 0 {
@@ -60,7 +60,7 @@ func (r *row) format(selected bool, width int) string {
 		n = 5
 	}
 	// Reserve space for the optional columns before sizing the hostname.
-	fixed := 33 + 3*n
+	fixed := 31 + 3*n
 	cores, platform := "", ""
 	if width >= 52 {
 		fixed += 7
@@ -86,7 +86,7 @@ func (r *row) format(selected bool, width int) string {
 	}
 	nameWidth := min(20, max(7, width-fixed))
 	cpuWidth := 5 + n
-	ramWidth := 14 + n
+	ramWidth := 12 + n
 	if r == nil {
 		return fmt.Sprintf("    %-*s %s%-*s  %-*s  %-*s%s", nameWidth, "HOST", cores, cpuWidth, "CPU", ramWidth, "RAM (GiB)", cpuWidth, "GPU", platform)
 	}
@@ -110,7 +110,7 @@ func (r *row) format(selected bool, width int) string {
 		return prefix + strings.Repeat(" ", len(cores)) + clip(r.state, width-nameWidth-5-len(cores))
 	}
 	const gib = 1 << 30
-	label := fmt.Sprintf("%5.1f / %5.1f", float64(r.used)/gib, float64(r.total)/gib)
+	label := fmt.Sprintf("%5.1f/%-5.1f", float64(r.used)/gib, float64(r.total)/gib)
 	ram := meter(100*float64(r.used)/float64(r.total), n, label)
 	return prefix + cores + fmt.Sprintf("%s  %s  %s", percent(r.cpu, n), ram, percent(float64(r.gpu), n)) + platform
 }
@@ -205,7 +205,20 @@ func (d *dashboard) sorted() []*row {
 	}
 	return rows
 }
-func (d *dashboard) draw(interval int) {
+func (d *dashboard) headings(width int) string {
+	header := (*row)(nil).format(false, width)
+	// Use one padding cell for the sort indicator so columns stay aligned.
+	switch d.order {
+	case "cpu":
+		return strings.Replace(header, "CPU  ", "CPU ↓", 1)
+	case "ram":
+		return strings.Replace(header, "RAM (GiB)  ", "RAM (GiB) ↓", 1)
+	default:
+		return strings.Replace(header, "HOST  ", "HOST ↑", 1)
+	}
+}
+
+func (d *dashboard) draw() {
 	size, err := unix.IoctlGetWinsize(0, unix.TIOCGWINSZ)
 	if err != nil {
 		return
@@ -225,11 +238,8 @@ func (d *dashboard) draw(interval int) {
 			online++
 		}
 	}
-	title := fmt.Sprintf("silk    %d/%d online    %ds    sort by %s", online, len(rows), interval, d.order)
-	if w < 64 {
-		title = fmt.Sprintf("silk  %d/%d online  %ds  %s", online, len(rows), interval, d.order)
-	}
-	lines := []string{paint(1, clip(title, w)), paint(90, (*row)(nil).format(false, w))}
+	title := "silk  " + paint(90, fmt.Sprintf("%d/%d online", online, len(rows)))
+	lines := []string{title, paint(90, d.headings(w))}
 	limit := h - 4
 	start := max(0, idx-limit+1)
 	for _, r := range rows[start:min(len(rows), start+limit)] {
@@ -249,7 +259,7 @@ func (d *dashboard) draw(interval int) {
 	if w < 46 {
 		help = "↑↓ move  enter ssh  h htop  q quit"
 	}
-	lines = append(lines, clip(msg, w), help)
+	lines = append(lines, clip(msg, w), paint(90, help))
 	fmt.Print("\033[H" + strings.Join(lines, "\033[K\r\n") + "\033[J")
 }
 
@@ -365,7 +375,7 @@ func run() error {
 			break
 		}
 		if dirty {
-			d.draw(c.Refresh)
+			d.draw()
 			dirty = false
 		}
 		fds := []unix.PollFd{{Fd: 0, Events: unix.POLLIN}}

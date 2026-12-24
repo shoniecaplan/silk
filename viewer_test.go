@@ -194,7 +194,7 @@ func TestRAMAlignment(t *testing.T) {
 		} {
 			r := row{peer: peer{name: sample.name, online: true}, metrics: metrics{used: int64(sample.used * (1 << 30)), total: int64(sample.total * (1 << 30)), gpu: -1}}
 			line := r.format(false, width)
-			if !strings.Contains(line, fmt.Sprintf("%5.1f / %5.1f", sample.used, sample.total)) {
+			if !strings.Contains(line, fmt.Sprintf("%5.1f/%-5.1f", sample.used, sample.total)) {
 				t.Fatal(line)
 			}
 			pos := len([]rune(strings.Split(line, "/")[0]))
@@ -311,5 +311,24 @@ func TestSilkConfig(t *testing.T) {
 	c, err := settings()
 	if err != nil || c.Refresh != 5 {
 		t.Fatal(c, err)
+	}
+}
+
+func TestDashboardHeadingsAndMeters(t *testing.T) {
+	prev := color
+	color = false
+	defer func() { color = prev }()
+	if got := meter(30, 10, "30%"); got != "━━━─────── 30%" {
+		t.Fatal(got)
+	}
+	for order, label := range map[string]string{"name": "HOST ↑", "cpu": "CPU ↓", "ram": "RAM (GiB) ↓"} {
+		d := dashboard{order: order}
+		for width := 40; width <= 120; width++ {
+			header := d.headings(width)
+			plain := (*row)(nil).format(false, width)
+			if !strings.Contains(header, label) || len([]rune(header)) != len(plain) {
+				t.Fatal(width, header)
+			}
+		}
 	}
 }
