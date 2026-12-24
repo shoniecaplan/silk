@@ -14,14 +14,17 @@ Minimal SSH launcher for your Tailscale network.
 
 Silk runs on macOS and Linux. Only the viewer machine needs Silk.
 
-**Homebrew** · Includes tmux as a dependency.
+### **Homebrew**
 
 ```sh
 brew install shoniecaplan/tap/silk
 silk
 ```
 
-**APT** · Debian 12+ or Ubuntu 22.04+ on x86-64 or AArch64. APT installs tmux and OpenSSH automatically.
+<br>
+
+### **APT**
+> Debian 12+ or Ubuntu 22.04+ on x86-64 or AArch64
 
 Download the repository file, which includes Silk’s public signing key.
 
@@ -39,7 +42,10 @@ sudo apt install silk
 silk
 ```
 
-**From source** · With Go 1.26+ and tmux, run these commands in the project directory.
+<br>
+
+### **From source**
+> Must have Go 1.26+ and tmux
 
 ```sh
 go build -trimpath -o silk .
@@ -70,7 +76,7 @@ If a machine requires login, select it and press `Enter` to sign in or `?` for h
 
 Select a remote machine and press **?** for its `ssh-copy-id` command. **Esc** returns to the dashboard. Silk never saves passwords.
 
-**OpenSSH** — Use an existing key or run `ssh-keygen -t ed25519` locally to create one. Keep existing keys intact. If the key has a passphrase, load it into your SSH agent with `ssh-add`.
+**OpenSSH** - Use an existing key or run `ssh-keygen -t ed25519` locally to create one. Keep existing keys intact. If the key has a passphrase, load it into your SSH agent with `ssh-add`.
 
 Run the suggested [ssh-copy-id](https://manpages.debian.org/trixie/openssh-client/ssh-copy-id.1.en.html) command on your own machine to install your public key. Verify the host fingerprint before accepting it. This example uses the account `alex` on `server`.
 
