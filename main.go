@@ -242,12 +242,14 @@ func (d *dashboard) draw(interval int) {
 	if msg == "" && d.selected != nil && !d.selected.local && d.selected.online && d.selected.state != "" && d.selected.state != "connecting" {
 		msg = "Enter to log in to " + d.selected.name
 	}
-	lines = append(lines, clip(msg, w), "↑↓ select   enter htop   c CPU   m RAM   n name   r refresh   q quit")
-	if w < 64 {
-		lines[len(lines)-1] = "↑↓ move  enter htop  r refresh  q quit"
-	} else if w < 70 {
-		lines[len(lines)-1] = "↑↓ move  enter htop  c CPU  m RAM  n name  r refresh  q quit"
+	help := "↑↓ select  enter ssh  h htop  c cpu  m ram  n name  r refresh  q quit"
+	if w < 70 {
+		help = "↑↓ move  enter ssh  h htop  r refresh  q quit"
 	}
+	if w < 46 {
+		help = "↑↓ move  enter ssh  h htop  q quit"
+	}
+	lines = append(lines, clip(msg, w), help)
 	fmt.Print("\033[H" + strings.Join(lines, "\033[K\r\n") + "\033[J")
 }
 
@@ -316,9 +318,31 @@ func run() error {
 	resize := make(chan os.Signal, 1)
 	signal.Notify(resize, syscall.SIGWINCH)
 	defer signal.Stop(resize)
+	// Block on updates during a session. Only the dashboard may poll stdin.
+	ready := make(chan struct{})
+	close(ready)
+	var dashboardInput <-chan struct{} = ready
+	var sessionDone chan error
+	defer func() {
+		if sessionDone != nil {
+			stop()
+			<-sessionDone
+		}
+	}()
 	dirty := true
 	for ctx.Err() == nil {
 		select {
+		case err := <-sessionDone:
+			sessionDone = nil
+			dashboardInput = ready
+			if e := enter(); e != nil {
+				return e
+			}
+			if err != nil {
+				d.notice = err.Error()
+			}
+			dirty = true
+			continue
 		case inv := <-inventories:
 			fetching = false
 			d.apply(ctx, inv, c, updates)
@@ -331,9 +355,14 @@ func run() error {
 			continue
 		case <-ticker.C:
 			refresh()
+			continue
 		case <-resize:
 			dirty = true
-		default:
+			continue
+		case <-ctx.Done():
+			return nil
+		case <-dashboardInput:
+			break
 		}
 		if dirty {
 			d.draw(c.Refresh)
@@ -377,38 +406,21 @@ func run() error {
 					break
 				}
 			}
-		case "\n", "\r":
-			if r := d.selected; r != nil && r.online {
-				leave()
-				login := !r.local && r.state != "" && r.state != "connecting"
-				if login {
-					fmt.Printf("SSH login for %s (%s)\n", r.name, r.ip)
-				}
-				cmd := r.peer.target(ctx).command(ctx, true, c.Refresh, r.socket, login)
-				cmd.Stdin = os.Stdin
-				cmd.Stdout = os.Stdout
-				cmd.Stderr = os.Stderr
-				if err := cmd.Run(); err != nil {
-					fmt.Printf("\n%v. Press Enter to return.", err)
-					var key [1]byte
-					os.Stdin.Read(key[:])
-				}
-				if login {
-					r.cancel()
-					child, cancel := context.WithCancel(ctx)
-					replacement := &row{peer: r.peer, state: "connecting", cancel: cancel, socket: r.socket}
-					for id, old := range d.rows {
-						if old == r {
-							d.rows[id] = replacement
-						}
-					}
-					d.selected = replacement
-					go replacement.monitor(child, c.Refresh, updates)
-				}
-				if err := enter(); err != nil {
-					return err
-				}
+		case "\n", "\r", "h":
+			r := d.selected
+			if r == nil || !r.online {
+				continue
 			}
+			mode := openShell
+			if buf[0] == 'h' {
+				mode = openHtop
+			}
+			p := r.peer.target(ctx)
+			program := p.command(ctx, mode, c.Refresh, r.socket)
+			leave()
+			dashboardInput = nil
+			sessionDone = make(chan error, 1)
+			go func(done chan<- error) { done <- runSession(ctx, dir, p, c.ReturnKey, program.Args) }(sessionDone)
 		}
 	}
 	return nil

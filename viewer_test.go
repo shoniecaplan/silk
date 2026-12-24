@@ -96,10 +96,10 @@ func TestWidths(t *testing.T) {
 
 func TestSSHName(t *testing.T) {
 	p := peer{ip: "100.64.0.1", dnsLabel: "shonie-server"}
-	for _, interactive := range []bool{true, false} {
-		cmd := p.command(context.Background(), interactive, 3, "", false)
+	for _, mode := range []action{openShell, openHtop, sampleMetrics} {
+		cmd := p.command(context.Background(), mode, 3, "")
 		args := strings.Join(cmd.Args, " ")
-		if !strings.Contains(args, "HostName=100.64.0.1 -o HostKeyAlias=shonie-server") || (!interactive && !strings.Contains(args, "StrictHostKeyChecking=yes")) {
+		if !strings.Contains(args, "HostName=100.64.0.1 -o HostKeyAlias=shonie-server") || (mode == sampleMetrics && !strings.Contains(args, "StrictHostKeyChecking=yes")) {
 			t.Fatal(args)
 		}
 	}
@@ -122,16 +122,16 @@ func TestSSHFailure(t *testing.T) {
 
 func TestLoginReuse(t *testing.T) {
 	p := peer{ip: "100.64.0.1", dnsLabel: "macmini"}
-	for _, login := range []bool{true, false} {
-		cmd := p.command(context.Background(), login, 3, "/tmp/test-socket", login)
+	for _, mode := range []action{openShell, openHtop, sampleMetrics} {
+		cmd := p.command(context.Background(), mode, 3, "/tmp/test-socket")
 		args := strings.Join(cmd.Args, " ")
 		if !strings.Contains(args, "-S /tmp/test-socket") {
 			t.Fatal(args)
 		}
-		if login && (!strings.Contains(args, "ControlPersist=30s") || !strings.HasSuffix(args, "macmini true") || !strings.Contains(args, "StrictHostKeyChecking=ask")) {
+		if mode != sampleMetrics && (!strings.Contains(args, "ControlPersist=30s") || !strings.Contains(args, "macmini") || !strings.Contains(args, "StrictHostKeyChecking=ask")) {
 			t.Fatal(args)
 		}
-		if !login && !strings.Contains(args, "BatchMode=yes") {
+		if mode == sampleMetrics && !strings.Contains(args, "BatchMode=yes") {
 			t.Fatal(args)
 		}
 	}
@@ -166,11 +166,11 @@ func TestLocalRow(t *testing.T) {
 	}
 	for _, mac := range []bool{true, false} {
 		local.mac = mac
-		cmd := local.command(context.Background(), false, 3, "", false)
+		cmd := local.command(context.Background(), sampleMetrics, 3, "")
 		if cmd.Path != "/bin/sh" || cmd.Args[3] != "3" {
 			t.Fatal(cmd.Args)
 		}
-		if got := local.command(context.Background(), true, 3, "", false).Args; len(got) != 1 || got[0] != "htop" {
+		if got := local.command(context.Background(), openHtop, 3, "").Args; len(got) != 1 || got[0] != "htop" {
 			t.Fatal(got)
 		}
 	}
@@ -224,5 +224,52 @@ func TestPlatformAlignment(t *testing.T) {
 				t.Fatalf("width %d GPU %d\n%s\n%s", w, gpu, header, line)
 			}
 		}
+	}
+}
+
+func TestSessionActions(t *testing.T) {
+	t.Setenv("SHELL", "/bin/zsh")
+	ctx := context.Background()
+	for _, tc := range []struct {
+		local bool
+		mode  action
+		want  string
+	}{
+		{true, openShell, "/bin/zsh -i"}, {true, openHtop, "htop"},
+		{false, openShell, " server"}, {false, openHtop, " server htop"},
+	} {
+		p := peer{local: tc.local, ip: "100.64.0.1", dnsLabel: "server"}
+		cmd := p.command(ctx, tc.mode, 3, "socket")
+		if !strings.HasSuffix(strings.Join(cmd.Args, " "), tc.want) {
+			t.Fatal(cmd.Args)
+		}
+	}
+}
+
+func TestSessionIsolation(t *testing.T) {
+	t.Setenv("TMUX", "outer")
+	t.Setenv("TMUX_PANE", "%4")
+	cmd := privateTmux(context.Background(), "/tmp/private", "new-session")
+	if strings.Join(cmd.Args, " ") != "tmux -u -S /tmp/private new-session" {
+		t.Fatal(cmd.Args)
+	}
+	for _, v := range cmd.Env {
+		if strings.HasPrefix(v, "TMUX=") || strings.HasPrefix(v, "TMUX_PANE=") {
+			t.Fatal("leaked outer terminal")
+		}
+	}
+	for _, tc := range []struct{ key, binding, label string }{{"Ctrl+]", "C-]", "^]"}, {"Ctrl+g", "C-g", "^G"}} {
+		conf, err := sessionConfig(peer{name: "server"}, tc.key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"prefix None", "● server", tc.label + " return", "bind-key -n '" + tc.binding + "' kill-session"} {
+			if !strings.Contains(conf, want) {
+				t.Fatal(conf)
+			}
+		}
+	}
+	if _, err := sessionConfig(peer{}, "Ctrl+]\nkill-server"); err == nil {
+		t.Fatal("invalid key accepted")
 	}
 }

@@ -19,14 +19,15 @@ import (
 )
 
 type config struct {
-	Refresh int
-	User    string
-	Exclude []string
-	Hosts   map[string]struct{ User string }
+	ReturnKey string `toml:"return_key"`
+	Refresh   int
+	User      string
+	Exclude   []string
+	Hosts     map[string]struct{ User string }
 }
 
 func settings() (config, error) {
-	c := config{Refresh: 3}
+	c := config{Refresh: 3, ReturnKey: "Ctrl+]"}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return c, err
@@ -40,6 +41,9 @@ func settings() (config, error) {
 	}
 	if len(meta.Undecoded()) > 0 {
 		return c, fmt.Errorf("unknown config key %s", meta.Undecoded()[0])
+	}
+	if !controlKey.MatchString(c.ReturnKey) {
+		return c, errors.New("return_key must be Ctrl+] or Ctrl plus a letter")
 	}
 	if c.Refresh < 1 || c.Refresh > 3600 {
 		return c, errors.New("refresh must be 1–3600 seconds")
@@ -134,13 +138,20 @@ func (p peer) target(ctx context.Context) peer {
 	return p
 }
 
-func (p peer) command(ctx context.Context, interactive bool, interval int, socket string, login bool) *exec.Cmd {
+func (p peer) command(ctx context.Context, mode action, interval int, socket string) *exec.Cmd {
 	script := linuxScript
 	if p.mac {
 		script = macScript
 	}
 	if p.local {
-		if interactive {
+		if mode == openShell {
+			shell := os.Getenv("SHELL")
+			if shell == "" {
+				shell = "/bin/sh"
+			}
+			return exec.CommandContext(ctx, shell, "-i")
+		}
+		if mode == openHtop {
 			return exec.CommandContext(ctx, "htop")
 		}
 		cmd := exec.CommandContext(ctx, "/bin/sh", "-s", "--", fmt.Sprint(interval))
@@ -162,11 +173,12 @@ func (p peer) command(ctx context.Context, interactive bool, interval int, socke
 	if p.user != "" {
 		args = append(args, "-l", p.user)
 	}
-	if login {
-		return exec.CommandContext(ctx, "ssh", append(args, "-T", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask", "-o", "ControlMaster=auto", "-o", "ControlPersist=30s", dest, "true")...)
-	}
-	if interactive {
-		return exec.CommandContext(ctx, "ssh", append(args, "-t", dest, "htop")...)
+	if mode != sampleMetrics {
+		args = append(args, "-t", "-o", "BatchMode=no", "-o", "StrictHostKeyChecking=ask", "-o", "ControlMaster=auto", "-o", "ControlPersist=30s", dest)
+		if mode == openHtop {
+			args = append(args, "htop")
+		}
+		return exec.CommandContext(ctx, "ssh", args...)
 	}
 	args = append(args, "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=2", dest, fmt.Sprintf("sh -s -- %d", interval))
 	cmd := exec.CommandContext(ctx, "ssh", args...)
@@ -249,7 +261,7 @@ func (r *row) monitor(ctx context.Context, interval int, out chan<- update) {
 func (r *row) stream(ctx context.Context, interval int, send func(metrics, string)) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := r.peer.target(ctx).command(ctx, false, interval, r.socket, false)
+	cmd := r.peer.target(ctx).command(ctx, sampleMetrics, interval, r.socket)
 	var diag diagnostic
 	cmd.Stderr = &diag
 	pipe, err := cmd.StdoutPipe()

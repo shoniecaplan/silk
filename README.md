@@ -2,7 +2,7 @@
 
 Run `./tsview` in a terminal on macOS or Linux. Rebuild with Go 1.26 or later using `go build -o tsview .`. Run tests with `go test ./...`.
 
-The viewer discovers visible Linux and macOS peers through `tailscale status --json` at startup and every 30 seconds. The local machine (◆) sorts alongside remote machines (● online, ○ offline), counts toward the online total, and samples directly without SSH, even when Tailscale is unavailable. Enter on this row launches local `htop`. Each online peer receives one persistent, noninteractive SSH connection to its Tailscale IP. No software is installed remotely. Press **q** to close the viewer and its connections.
+The viewer discovers visible Linux and macOS peers through `tailscale status --json` at startup and every 30 seconds. The local machine (◆) sorts alongside remote machines (● online, ○ offline), counts toward the online total, and samples directly without SSH, even when Tailscale is unavailable. Each online peer receives one persistent, noninteractive SSH connection to its Tailscale IP. No software is installed remotely. Press **q** to close the viewer and its connections.
 
 Automatic connections use noninteractive SSH. On a failed row press **Enter** to sign in through OpenSSH. The viewer reuses the authenticated connection through a private control socket until exit or 30 seconds of inactivity. No passwords are stored by tsview. The viewer uses the short MagicDNS name for SSH configuration and host-key checks while connecting to the Tailscale IP. It retains IP-based SSH settings when the IP is already in known_hosts or there is no usable DNS name.
 
@@ -10,13 +10,20 @@ For an unknown key, select the machine and press **Enter**. Verify the fingerpri
 
 ## Controls
 
-Use **↑/↓** or **k/j** to select a machine. On a connected row **Enter** opens a separate SSH session running remote `htop` if installed. Quit htop to return. Sort by **c** for CPU, **m** for used RAM in bytes or **n** for name. Press **r** to rediscover peers.
+Use **↑/↓** or **k/j** to select a machine. **Enter** opens SSH on a remote row or your interactive shell on the local row. **h** launches `htop` on the selected machine. Both actions require tmux on the viewer machine.
+
+The bottom bar shows the hostname and **^] return**. Press **Ctrl+]** to close the interactive session and return to the same dashboard. Monitoring continues in the background. Remote tmux sessions normally stay alive after disconnect. Reopening SSH starts a new shell.
+
+Each view runs in a temporary, isolated local tmux server with its prefix disabled. Your outer tmux and remote tmux configurations are unchanged. If the outer terminal already binds Ctrl+], choose a different `return_key` below.
+
+Sort by **c** for CPU, **m** for used RAM in bytes or **n** for name. Press **r** to rediscover peers.
 
 ## Optional configuration
 
 Create `~/.config/tsview/config.toml` and restart. Use short Tailscale DNS names. Omit user settings to use SSH defaults.
 
 ```toml
+return_key = "Ctrl+]" # or Ctrl plus a letter, e.g. Ctrl+g
 refresh = 3 # sample interval in seconds
 exclude = ["laptop"]
 user = "shonie"
