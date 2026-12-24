@@ -259,17 +259,57 @@ func TestSessionIsolation(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct{ key, binding, label string }{{"Ctrl+]", "C-]", "^]"}, {"Ctrl+g", "C-g", "^G"}} {
-		conf, err := sessionConfig(peer{name: "server"}, tc.key)
+		conf, err := sessionConfig("macmini", peer{name: "server"}, tc.key)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"prefix None", "● server", tc.label + " return", "bind-key -n '" + tc.binding + "' kill-session"} {
+		for _, want := range []string{"prefix None", "macmini", "→", "server", tc.label + " return", "bind-key -n '" + tc.binding + "' kill-session"} {
 			if !strings.Contains(conf, want) {
 				t.Fatal(conf)
 			}
 		}
 	}
-	if _, err := sessionConfig(peer{}, "Ctrl+]\nkill-server"); err == nil {
+	if _, err := sessionConfig("macmini", peer{}, "Ctrl+]\nkill-server"); err == nil {
 		t.Fatal("invalid key accepted")
+	}
+}
+
+func TestSessionIdentity(t *testing.T) {
+	prev := color
+	defer func() { color = prev }()
+	for _, colored := range []bool{true, false} {
+		color = colored
+		for _, local := range []bool{true, false} {
+			name := "server"
+			want := "macmini → server"
+			if colored {
+				want = "#[fg=colour245]macmini #[fg=colour110]→ #[default]server"
+			}
+			if local {
+				name = "macmini"
+				want = "◆ macmini"
+			}
+			conf, err := sessionConfig("macmini", peer{name: name, local: local}, "Ctrl+]")
+			if err != nil || !strings.Contains(conf, "' "+want+"#[align=right]^] return '") {
+				t.Fatal(conf, err)
+			}
+		}
+	}
+}
+
+func TestSilkConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	dir := filepath.Join(home, ".config", "silk")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "config.toml"), []byte("refresh = 5\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := settings()
+	if err != nil || c.Refresh != 5 {
+		t.Fatal(c, err)
 	}
 }

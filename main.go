@@ -225,9 +225,9 @@ func (d *dashboard) draw(interval int) {
 			online++
 		}
 	}
-	title := fmt.Sprintf("tsview    %d/%d online    %ds    sort by %s", online, len(rows), interval, d.order)
+	title := fmt.Sprintf("silk    %d/%d online    %ds    sort by %s", online, len(rows), interval, d.order)
 	if w < 64 {
-		title = fmt.Sprintf("tsview  %d/%d online  %ds  %s", online, len(rows), interval, d.order)
+		title = fmt.Sprintf("silk  %d/%d online  %ds  %s", online, len(rows), interval, d.order)
 	}
 	lines := []string{paint(1, clip(title, w)), paint(90, (*row)(nil).format(false, w))}
 	limit := h - 4
@@ -279,9 +279,9 @@ func run() error {
 	}
 	saved, err := stty("-g")
 	if err != nil {
-		return fmt.Errorf("tsview needs an interactive terminal")
+		return fmt.Errorf("silk needs an interactive terminal")
 	}
-	dir, err := os.MkdirTemp("/tmp", "tsview-")
+	dir, err := os.MkdirTemp("/tmp", "silk-")
 	if err != nil {
 		return err
 	}
@@ -420,7 +420,7 @@ func run() error {
 			leave()
 			dashboardInput = nil
 			sessionDone = make(chan error, 1)
-			go func(done chan<- error) { done <- runSession(ctx, dir, p, c.ReturnKey, program.Args) }(sessionDone)
+			go func(done chan<- error) { done <- runSession(ctx, dir, d.local.name, p, c.ReturnKey, program.Args) }(sessionDone)
 		}
 	}
 	return nil

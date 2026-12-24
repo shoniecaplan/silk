@@ -32,7 +32,7 @@ func settings() (config, error) {
 	if err != nil {
 		return c, err
 	}
-	meta, err := toml.DecodeFile(filepath.Join(home, ".config", "tsview", "config.toml"), &c)
+	meta, err := toml.DecodeFile(filepath.Join(home, ".config", "silk", "config.toml"), &c)
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
 	}

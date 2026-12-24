@@ -1,4 +1,4 @@
-module tsview
+module silk
 
 go 1.26.0
 

@@ -21,14 +21,18 @@ const (
 
 var controlKey = regexp.MustCompile(`^Ctrl\+([a-zA-Z]|\])$`)
 
-func sessionConfig(p peer, key string) (string, error) {
+func sessionConfig(origin string, p peer, key string) (string, error) {
 	if !controlKey.MatchString(key) {
 		return "", fmt.Errorf("return_key must be Ctrl+] or Ctrl plus a letter")
 	}
 	char := strings.ToLower(key[len(key)-1:])
-	symbol := "●"
+	destination := unsafeName.ReplaceAllString(p.name, "_")
+	origin = unsafeName.ReplaceAllString(origin, "_")
+	identity := origin + " → " + destination
 	if p.local {
-		symbol = "◆"
+		identity = "◆ " + destination
+	} else if color {
+		identity = "#[fg=colour245]" + origin + " #[fg=colour110]→ #[default]" + destination
 	}
 	style := "bg=colour236,fg=colour252"
 	if !color {
@@ -41,11 +45,11 @@ set -g prefix2 None
 set -s escape-time 10
 set -g status-interval 0
 set -g status-style '%s'
-set -g status-format[0] ' %s %s#[align=right]^%s return '
+set -g status-format[0] ' %s#[align=right]^%s return '
 unbind-key -a -T root
 bind-key -n 'C-%s' kill-session
 bind-key -n 0x%02x kill-session
-`, style, symbol, unsafeName.ReplaceAllString(p.name, "_"), strings.ToUpper(char), char, char[0]&31), nil
+`, style, identity, strings.ToUpper(char), char, char[0]&31), nil
 }
 
 // Keep errors visible until the user acknowledges them, including SSH
@@ -66,8 +70,8 @@ func privateTmux(ctx context.Context, socket string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-func runSession(ctx context.Context, dir string, p peer, key string, program []string) error {
-	conf, err := sessionConfig(p, key)
+func runSession(ctx context.Context, dir, origin string, p peer, key string, program []string) error {
+	conf, err := sessionConfig(origin, p, key)
 	if err != nil {
 		return err
 	}
@@ -81,7 +85,7 @@ func runSession(ctx context.Context, dir string, p peer, key string, program []s
 		return err
 	}
 	socket := filepath.Join(dir, "tmux")
-	args := []string{"-f", file, "new-session", "-s", "tsview", "--", "/bin/sh", "-c", runInPane, "tsview"}
+	args := []string{"-f", file, "new-session", "-s", "silk", "--", "/bin/sh", "-c", runInPane, "silk"}
 	cmd := privateTmux(ctx, socket, append(args, program...)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
