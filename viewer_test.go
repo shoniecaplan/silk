@@ -33,7 +33,16 @@ func TestLinux(t *testing.T) {
 		}
 	}
 	script := "uname(){ echo x86_64; }\n" + strings.ReplaceAll(linuxScript, "/proc/", dir+"/")
-	lines := sample(t, strings.Replace(script, `sleep "$1"`, "break", 1))
+	lines := sample(t, `
+sleep(){
+ echo "delay $1"
+ count=$((count+1))
+ if [ "$count" = 2 ]; then exit 0; fi
+}
+`+script)
+	if len(lines) != 4 || lines[1] != "delay 0.25" || lines[3] != "delay 3" {
+		t.Fatal(lines)
+	}
 	first, err := parse(lines[0], false, metrics{})
 	if err != nil || first.ticks != 100 || first.cpu != -1 || first.cores != 2 || first.used != 786432 || first.arch != "x86_64" {
 		t.Fatal(lines, err)
@@ -44,10 +53,27 @@ func TestLinux(t *testing.T) {
 	}
 }
 func TestMac(t *testing.T) {
-	lines := sample(t, `
+	for _, fast := range []bool{true, false} {
+		checkMacSampler(t, fast)
+	}
+}
+func checkMacSampler(t *testing.T, fast bool) {
+	t.Helper()
+	mock := "osascript(){ return 1; }\n"
+	if fast {
+		mock = "osascript(){ echo 60; }\n"
+	}
+	lines := sample(t, mock+`
 sysctl(){ case "$2" in hw.logicalcpu) echo 10;; hw.memsize) echo 17179869184;; *) echo '{ sec = 1000, usec = 0 }';; esac; }
 uname(){ echo arm64; }
-iostat(){ echo ' cpu load average'; echo '1 2 3 4 6 90 1 2 3'; echo '1 2 3 10 20 70 1 2 3'; }
+iostat(){
+ echo ' cpu load average'
+ echo '1 2 3 4 6 90 1 2 3'
+ case "$*" in
+ '-w 1 -c 2') echo '1 2 3 10 20 70 1 2 3';;
+ '-w 3') echo '1 2 3 20 30 50 1 2 3';;
+ esac
+}
 ioreg(){ echo ' "PerformanceStatistics" = {"Device Utilization %"=42,"other"=5}'; }
 vm_stat(){
  echo 'Mach Virtual Memory Statistics: (page size of 16384 bytes)'
@@ -56,7 +82,7 @@ vm_stat(){
  echo 'Pages occupied by compressor: 10.'
 }
 `+macScript)
-	if len(lines) != 2 {
+	if len(lines) != 3 {
 		t.Fatal(lines)
 	}
 	first, err := parse(lines[0], true, metrics{})
@@ -64,8 +90,16 @@ vm_stat(){
 		t.Fatal(lines, err)
 	}
 	m, err := parse(lines[1], true, first)
-	if err != nil || fmt.Sprintf("%.0f", m.cpu) != "30" {
+	want := "30"
+	if fast {
+		want = "40"
+	}
+	if err != nil || fmt.Sprintf("%.0f", m.cpu) != want {
 		t.Fatal(m, err)
+	}
+	next, err := parse(lines[2], true, m)
+	if err != nil || next.cpu != 50 {
+		t.Fatal(lines, err)
 	}
 }
 func TestInventory(t *testing.T) {
