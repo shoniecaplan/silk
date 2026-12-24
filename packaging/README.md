@@ -25,3 +25,7 @@ Use `type -a silk` to spot any development binary earlier on PATH.
 ## Local preview
 
 From the repository root, run `./packaging/package.sh 0.1.0`. This creates the source archive and a matching formula in `dist/` without publishing anything. The formula expects the archive at the GitHub release URL. CI substitutes a local file URL for the installation test.
+
+## Debian and Ubuntu
+
+See [the signed APT repository](apt/README.md) for setup, publication and testing.

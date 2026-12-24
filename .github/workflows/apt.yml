@@ -1,0 +1,109 @@
+name: APT
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'release' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Select the current checkout for tests or latest stable release for publication
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == release || "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            echo "tag=$tag" >> "$GITHUB_OUTPUT"
+            echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=0.0.0" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v6
+        if: steps.source.outputs.tag
+        with:
+          ref: refs/tags/${{ steps.source.outputs.tag }}
+          path: release-source
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: ${{ steps.source.outputs.tag && 'release-source/go.mod' || 'go.mod' }}
+      - name: Build packages and test signed APT indexes
+        env:
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          if [[ -d release-source ]]; then cd release-source; fi
+          "$GITHUB_WORKSPACE/packaging/apt/build.sh" "$VERSION" "$RUNNER_TEMP/packages"
+          "$GITHUB_WORKSPACE/packaging/apt/test.sh" "$RUNNER_TEMP/packages" "$VERSION"
+      - uses: actions/upload-artifact@v7
+        if: steps.source.outputs.tag
+        with:
+          name: debs
+          path: ${{ runner.temp }}/packages/*.deb
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      github.repository == 'shoniecaplan/silk' &&
+      ((github.event_name == 'release' && github.ref == format('refs/tags/{0}', needs.build.outputs.tag)) ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master'))
+    runs-on: ubuntu-24.04
+    concurrency: silk-pages
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: debs
+          path: packages
+      - name: Prepare signing tools and check release is current
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y apt-utils
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$TAG"
+      - name: Sign repository metadata
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+          APT_FINGERPRINT: ${{ vars.APT_FINGERPRINT }}
+        run: |
+          export GNUPGHOME=$(mktemp -d)
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s' "${APT_SIGNING_KEY:?Missing APT_SIGNING_KEY}" | gpg --batch --import
+          unset APT_SIGNING_KEY
+          packaging/apt/repository.sh packages site "$APT_FINGERPRINT"
+          echo "Silk APT signing fingerprint: $APT_FINGERPRINT" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum site/silk.sources >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deployment
