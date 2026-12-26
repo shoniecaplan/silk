@@ -42,7 +42,10 @@ func sessionConfig(origin string, p peer, key string) (string, error) {
 	// outer tmux and remote tmux, and reserve one key in the root table.
 	// Only suppress screen switches on the outer terminal. Programs in the
 	// pane can still use their own alternate screen normally.
+	// Accept OSC 52 from programs in the pane, including remote tmux copy mode.
 	return fmt.Sprintf(`set -as terminal-overrides ',*:smcup@:rmcup@'
+set -as terminal-features ',screen*:clipboard,tmux*:clipboard'
+set -s set-clipboard on
 set -g prefix None
 set -g prefix2 None
 set -s escape-time 10

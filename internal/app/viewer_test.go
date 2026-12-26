@@ -314,7 +314,13 @@ func TestSessionIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range []string{"terminal-overrides ',*:smcup@:rmcup@'", "prefix None", "macmini", "→", "server", tc.label + " return", "bind-key -n '" + tc.binding + "' kill-session"} {
+		for _, want := range []string{
+			"terminal-overrides ',*:smcup@:rmcup@'",
+			"terminal-features ',screen*:clipboard,tmux*:clipboard'",
+			"set -s set-clipboard on",
+			"prefix None", "macmini", "→", "server", tc.label + " return",
+			"bind-key -n '" + tc.binding + "' kill-session",
+		} {
 			if !strings.Contains(conf, want) {
 				t.Fatal(conf)
 			}
